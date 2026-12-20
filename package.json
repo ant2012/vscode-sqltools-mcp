@@ -11,7 +11,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc -b && npm run bundle -w vscode-sqltools-mcp",
+    "build": "tsc -b && node scripts/bundle.mjs",
     "typecheck": "tsc -b && tsc -p tsconfig.tests.json",
     "lint": "eslint .",
     "test": "vitest run",

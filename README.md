@@ -2,7 +2,7 @@
 
 A VS Code extension that gives Claude Code, Copilot agent mode and other AI agents controlled access to the connections you already have in [SQLTools](https://marketplace.visualstudio.com/items?itemName=mtxr.sqltools). It runs an MCP server inside VS Code and sends every query through SQLTools and its drivers, so any database SQLTools supports works, and agents never see passwords.
 
-Status: early development (M0: skeleton and SQLTools bridge). See the [design](docs/design.md).
+Status: early development (M1: MCP server with `list_connections` and read-only `run_query`; no permission prompts yet). See the [design](docs/design.md).
 
 ## Repository layout
 
@@ -10,7 +10,8 @@ Status: early development (M0: skeleton and SQLTools bridge). See the [design](d
 |---|---|
 | `packages/extension` | The VS Code extension, published as `ant2012.vscode-sqltools-mcp` |
 | `packages/mcp` | Shared code: tool names, pipe protocol, read-only SQL check |
-| `packages/mcp-shim` | stdio pipe script, published to npm as `sqltools-mcp` |
+| `packages/mcp-shim` | stdio pipe script, published to npm as `sqltools-mcp` (bundled into `bin/`) |
+| `scripts/bundle.mjs` | esbuild bundles: the extension, and the pipe script for the extension and for npm |
 | `dev/` | Test MySQL in Docker |
 
 ## Development
@@ -28,7 +29,7 @@ DB_TESTS=1 npm run test:extension   # also run queries through SQLTools against 
 npm run package           # build a .vsix into dist/
 ```
 
-To try the extension, install SQLTools, open this folder in VS Code and press F5.
+To try the extension, install SQLTools, open this folder in VS Code and press F5. In the window that opens, open a project with SQLTools connections and run *SQLTools MCP: Connect an Agent…* for the agent setup. Until `sqltools-mcp` is on npm, pick the option that uses the script bundled in the extension.
 
 ## License
 

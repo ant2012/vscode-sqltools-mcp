@@ -87,7 +87,7 @@ Running queries this way doesn't open the SQLTools results view and doesn't chan
 There is no HTTP server and no TCP port. The extension runs the MCP server on a **local socket**: a Unix socket file on macOS and Linux, a named pipe on Windows. Agents reach it through a small stdio script.
 
 - **The socket.** On startup, each VS Code window listens on `~/.vscode-sqltools-mcp/instances/<id>.sock` (on Windows, a named pipe) and writes `instances/<id>.json` with its folders (one, or several in a multi-root workspace), socket path, process ID and protocol version, and rewrites it when folders are added to or removed from the window. The folder is readable only by the user.
-- **The script** (`npx -y sqltools-mcp@latest`) is what agents run as an ordinary stdio MCP server. It picks the window that has a folder containing the agent's working directory (any folder of a multi-root workspace counts; the deepest match wins), connects to its socket, exchanges a protocol version, and then copies MCP messages both ways unchanged. It knows nothing about tools or permissions. If no window matches, VS Code isn't running or the versions differ, it answers the MCP handshake itself and every tool returns a clear error.
+- **The script** (`npx -y sqltools-mcp@latest`) is what agents run as an ordinary stdio MCP server. It picks the window that has a folder containing the agent's working directory (any folder of a multi-root workspace counts; the deepest match wins), checks the protocol version in its instance file, connects to its socket, and then copies MCP messages both ways unchanged. It knows nothing about tools or permissions. If no window matches, VS Code isn't running or the versions differ, it answers the MCP handshake itself and every tool returns a clear error.
 - **Copilot agent mode** uses the same script: the extension registers it as a stdio MCP server (`McpStdioServerDefinition`), run with VS Code's own Node.
 - **Setup for other agents:** the command *"SQLTools MCP: Connect an Agent…"* shows it, for example `claude mcp add sqltools -- npx -y sqltools-mcp@latest`.
 - **Delivery:** the script is published to npm by GitHub Actions on each release tag. Because it only pipes bytes, it rarely changes, and `@latest` can't drift from the installed extension in behaviour. It requires Node.js.
@@ -100,7 +100,7 @@ There is no HTTP server and no TCP port. The extension runs the MCP server on a 
 | `list_tables` | Tables and views of a connection, from the SQLTools driver's `searchItems`. |
 | `describe_table` | Columns, types and keys of a table, from the driver's `describeTable` and `getChildrenForItem`. |
 | `sample_rows` | The first N rows of a table, from the driver's `showRecords`. |
-| `run_query` | Runs SQL and returns columns, rows and messages for each statement. |
+| `run_query` | Runs SQL and returns columns, rows (at most 500 per statement) and messages for each statement. |
 
 ## 6. Safety
 
@@ -119,7 +119,7 @@ There is no HTTP server and no TCP port. The extension runs the MCP server on a 
 ## 7. Milestones
 
 1. **M0, skeleton (done):** monorepo, build, lint and tests in CI; the SQLTools bridge (list connections, connect, query); the read-only SQL check; extension tests in VS Code with SQLTools and its MySQL driver installed, running real queries against a test MySQL.
-2. **M1, MCP server:** MCP server on the local socket, `list_connections` and `run_query`, the stdio pipe script, Copilot registration and the *Connect an Agent* command.
+2. **M1, MCP server (done):** MCP server on the local socket, `list_connections` and `run_query`, the stdio pipe script, Copilot registration and the *Connect an Agent* command. Until M2, `run_query` accepts only SQL that `isReadOnlySql` passes, and reads need no grant.
 3. **M2, access control:** read and write grants with VS Code dialogs, connection fingerprints, *Manage Agent Access*, limits and the audit channel.
 4. **M3, schema tools:** `list_tables`, `describe_table`, `sample_rows` for the drivers SQLTools ships (PostgreSQL, MySQL, MSSQL, SQLite).
 5. **Public release:** make the repo public, publish to the Marketplace, Open VSX and npm.

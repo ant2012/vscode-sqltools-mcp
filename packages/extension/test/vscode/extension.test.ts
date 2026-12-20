@@ -1,4 +1,9 @@
 import * as assert from 'node:assert';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import * as vscode from 'vscode';
 import type { ExtensionApi } from '../../src/extension';
 
@@ -71,5 +76,91 @@ suite('Queries through SQLTools (needs the dev MySQL; DB_TESTS=1)', () => {
       JSON.stringify(result.messages).includes('no_such_table'),
       `message names the table: ${JSON.stringify(result.messages)}`,
     );
+  });
+});
+
+suite('MCP over the socket, through the pipe script', () => {
+  let api: ExtensionApi;
+  let client: Client;
+
+  suiteSetup(async () => {
+    api = await vscode.extensions.getExtension<ExtensionApi>('ant2012.vscode-sqltools-mcp')!.activate();
+    const folder = vscode.workspace.workspaceFolders![0].uri.fsPath;
+    client = new Client({ name: 'test', version: '0.0.0' });
+    // Like an agent started in the project folder: the script finds this window by its folder.
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [api.shimPath],
+        cwd: path.join(folder, '.vscode'),
+        env: { ELECTRON_RUN_AS_NODE: '1', SQLTOOLS_MCP_HOME: process.env.SQLTOOLS_MCP_HOME ?? '' },
+      }),
+    );
+  });
+
+  suiteTeardown(async () => {
+    await client?.close();
+  });
+
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+    return { text: result.content[0].text, isError: result.isError === true };
+  };
+
+  test('writes an instance file with this window folder and socket', () => {
+    const dir = path.join(process.env.SQLTOOLS_MCP_HOME!, 'instances');
+    const infos = fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')));
+    const mine = infos.find((i) => i.socketPath === api.socketPath);
+    assert.ok(mine, 'instance file for this window');
+    assert.deepStrictEqual(mine.folders, [vscode.workspace.workspaceFolders![0].uri.fsPath]);
+  });
+
+  test('the Copilot server definition reaches this window directly', async () => {
+    const def = api.copilotServer;
+    const copilot = new Client({ name: 'copilot-test', version: '0.0.0' });
+    const env = Object.fromEntries(Object.entries(def.env).filter(([, v]) => v !== null).map(([k, v]) => [k, String(v)]));
+    // Started outside any project folder: only SQLTOOLS_MCP_SOCKET can lead it here.
+    await copilot.connect(new StdioClientTransport({ command: def.command, args: def.args, env, cwd: os.tmpdir() }));
+    try {
+      const { tools } = await copilot.listTools();
+      assert.ok(tools.some((t) => t.name === 'run_query'));
+    } finally {
+      await copilot.close();
+    }
+  });
+
+  test('lists the tools', async () => {
+    const { tools } = await client.listTools();
+    assert.deepStrictEqual(tools.map((t) => t.name).sort(), ['list_connections', 'run_query']);
+  });
+
+  test('list_connections returns the SQLTools connections', async () => {
+    const { text, isError } = await call('list_connections');
+    assert.ok(!isError, text);
+    assert.deepStrictEqual(
+      (JSON.parse(text) as { name: string }[]).map((c) => c.name).sort(),
+      ['Dev MySQL', 'Fixture SQLite'],
+    );
+  });
+
+  test('run_query refuses writes', async () => {
+    const { text, isError } = await call('run_query', { connection: 'Dev MySQL', sql: 'DELETE FROM customers' });
+    assert.ok(isError);
+    assert.match(text, /read-only/);
+  });
+
+  test('run_query returns rows (needs the dev MySQL; DB_TESTS=1)', async function () {
+    if (!process.env.DB_TESTS) {
+      this.skip();
+    }
+    await vscode.extensions.getExtension('mtxr.sqltools-driver-mysql')!.activate();
+    const { text, isError } = await call('run_query', { connection: 'Dev MySQL', sql: 'SELECT COUNT(*) AS n FROM customers' });
+    assert.ok(!isError, text);
+    const [statement] = JSON.parse(text) as { columns: string[]; rows: { n: unknown }[] }[];
+    assert.deepStrictEqual(statement.columns, ['n']);
+    assert.strictEqual(Number(statement.rows[0].n), 5);
   });
 });
