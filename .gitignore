@@ -7,3 +7,4 @@ out/
 *.tsbuildinfo
 /.vscode/*
 !/.vscode/launch.json
+packages/mcp-shim/bin/

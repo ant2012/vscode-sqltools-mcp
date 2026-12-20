@@ -3,13 +3,24 @@
   "version": "0.0.0",
   "description": "Connects AI agents to the SQLTools connections of a running VS Code window, through the MCP for SQLTools extension.",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/ant2012/vscode-sqltools-mcp.git", "directory": "packages/mcp-shim" },
-  "bin": { "sqltools-mcp": "dist/cli.js" },
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
-  "files": ["dist"],
-  "engines": { "node": ">=22" },
-  "dependencies": {
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ant2012/vscode-sqltools-mcp.git",
+    "directory": "packages/mcp-shim"
+  },
+  "bin": {
+    "sqltools-mcp": "bin/sqltools-mcp.js"
+  },
+  "files": [
+    "bin"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "bundle": "node ../../scripts/bundle.mjs"
+  },
+  "devDependencies": {
     "@vscode-sqltools-mcp/mcp": "0.0.0"
   }
 }

@@ -50,10 +50,8 @@ sequenceDiagram
   VS->>Dir: write instances/<id>.json<br/>{folders, socket, pid, protocolVersion}
   Agent->>Script: start "npx -y sqltools-mcp@latest"<br/>(cwd = project folder)
   Script->>Dir: read instances/*.json
-  Script->>Script: pick the window with a folder<br/>that contains cwd (deepest match)
+  Script->>Script: pick the window with a folder<br/>that contains cwd (deepest match),<br/>check its protocolVersion
   Script->>VS: connect to <id>.sock
-  Script->>VS: hello {protocolVersion}
-  VS-->>Script: ok
   Agent->>Script: MCP initialize, tools/list
   Script->>VS: (piped)
   VS-->>Script: list_connections, run_query, ...

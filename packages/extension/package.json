@@ -18,7 +18,13 @@
     "AI",
     "Other"
   ],
-  "keywords": ["sqltools", "mcp", "database", "sql", "agent"],
+  "keywords": [
+    "sqltools",
+    "mcp",
+    "database",
+    "sql",
+    "agent"
+  ],
   "extensionDependencies": [
     "mtxr.sqltools"
   ],
@@ -32,15 +38,28 @@
         "command": "sqltoolsMcp.listConnections",
         "title": "List Connections Available to Agents",
         "category": "SQLTools MCP"
+      },
+      {
+        "command": "sqltoolsMcp.connectAgent",
+        "title": "Connect an Agent…",
+        "category": "SQLTools MCP"
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "sqltoolsMcp",
+        "label": "SQLTools"
       }
     ]
   },
   "scripts": {
-    "bundle": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --minify --sourcemap --outfile=dist/extension.js",
+    "bundle": "node ../../scripts/bundle.mjs",
     "test:vscode": "tsc -b test/vscode && npm run bundle && vscode-test",
     "package": "npm run bundle && mkdir -p ../../dist && vsce package --no-dependencies --out ../../dist/"
   },
   "dependencies": {
-    "@vscode-sqltools-mcp/mcp": "0.0.0"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@vscode-sqltools-mcp/mcp": "0.0.0",
+    "zod": "^4.6.7"
   }
 }

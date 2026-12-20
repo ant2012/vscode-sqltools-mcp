@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig } from '@vscode/test-cli';
 
 export default defineConfig({
@@ -6,5 +9,7 @@ export default defineConfig({
   workspaceFolder: './test/vscode/fixture',
   // SQLTools and its MySQL driver, installed from the Marketplace into the test VS Code.
   installExtensions: ['mtxr.sqltools', 'mtxr.sqltools-driver-mysql'],
+  // Keep instance files and sockets out of the real ~/.vscode-sqltools-mcp.
+  env: { SQLTOOLS_MCP_HOME: mkdtempSync(join(tmpdir(), 'smcp-')) },
   mocha: { ui: 'tdd', timeout: 60000 },
 });
