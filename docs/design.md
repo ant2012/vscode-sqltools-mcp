@@ -9,7 +9,7 @@ Give AI agents (Claude Code, Copilot agent mode, others) controlled access to th
 ### Goals
 - Every connection SQLTools shows in a VS Code window is available to agents working in that project, with no extra configuration.
 - Every database SQLTools has a driver for works, because queries run through the SQLTools drivers.
-- The user decides, per connection, whether an agent may read or write, from a prompt in the agent session.
+- The user decides, per connection, whether agents may read and whether they may write, in a VS Code dialog that agents can't answer. A changed or new connection always asks again.
 - Agents never see passwords.
 
 ### Non-goals
@@ -23,11 +23,12 @@ Give AI agents (Claude Code, Copilot agent mode, others) controlled access to th
 flowchart LR
   agents["Claude Code,<br/>other agents"]
   copilot["Copilot<br/>agent mode"]
-  shim["stdio shim<br/>npx sqltools-mcp"]
+  shim["stdio pipe<br/>npx sqltools-mcp"]
+  user(["User"])
   subgraph vscode["VS Code: extension host"]
     subgraph ours["MCP for SQLTools"]
-      mcp["MCP server<br/>localhost HTTP"]
-      access["Access control<br/>grants, limits, audit"]
+      mcp["MCP server<br/>on a local socket"]
+      access["Access control<br/>grants, dialogs, limits, audit"]
       bridge["SQLTools bridge"]
     end
     subgraph st["SQLTools (mtxr.sqltools)"]
@@ -36,10 +37,14 @@ flowchart LR
     end
   end
   dbs[("Databases")]
-  agents --> shim --> mcp
-  copilot --> mcp
+  agents --> shim
+  copilot --> shim
+  shim -->|"socket / named pipe"| mcp
   mcp --> access --> bridge --> client --> ls --> dbs
+  access <-->|"VS Code dialog"| user
 ```
+
+The detailed flow, with sequence diagrams, is in [socket-flow.md](socket-flow.md).
 
 The extension declares `mtxr.sqltools` in `extensionDependencies`, so VS Code installs and activates SQLTools first.
 
@@ -47,9 +52,9 @@ The extension declares `mtxr.sqltools` in `extensionDependencies`, so VS Code in
 
 | Package | Contents |
 |---|---|
-| `packages/extension` | The VS Code extension: SQLTools bridge, access control, MCP server hosting. |
-| `packages/mcp` | Tool names, the shim protocol, and the read-only SQL check. No dependency on VS Code. |
-| `packages/mcp-shim` | The stdio shim, published to npm as `sqltools-mcp`. |
+| `packages/extension` | The VS Code extension: the MCP server, access control, and the SQLTools bridge. |
+| `packages/mcp` | Tool names, the pipe protocol, the read-only SQL check, and connection fingerprints. No dependency on VS Code. |
+| `packages/mcp-shim` | The stdio pipe script, published to npm as `sqltools-mcp`. |
 
 ## 3. The SQLTools bridge
 
@@ -66,7 +71,7 @@ SQLTools has no public API for running queries. Its `activate()` returns an obje
 
 Running queries this way doesn't open the SQLTools results view and doesn't change which connection is active in SQLTools.
 
-**Passwords.** When a connection has `askForPassword` and SQLTools has no cached password, the extension asks the user with a VS Code password box, then passes the password to SQLTools in `ConnectRequest`. Passwords never reach the MCP server or the agent.
+**Passwords.** When a connection has `askForPassword` and SQLTools has no cached password, the extension asks the user with a VS Code password box, then passes the password to SQLTools in `ConnectRequest`. Passwords never reach the agent.
 
 **Compatibility.** These requests are internal to SQLTools and can change between its versions. The extension checks the SQLTools version on activation, and the CI tests run against the current SQLTools release from the Marketplace. If a request fails, tools return an error that names the SQLTools version.
 
@@ -74,20 +79,18 @@ Running queries this way doesn't open the SQLTools results view and doesn't chan
 
 - A connection's ID is the one SQLTools computes (`id`, or `name|driver|server|database`).
 - SQLTools reads connections from user settings and from the project's `.vscode/settings.json`. Agents see what SQLTools shows in the VS Code window for their project, nothing else.
-- Agent access grants are stored in this extension's per-project workspace storage (`ExtensionContext.storageUri`), outside the project folder, so a repository can't carry them.
+- Agent access grants are kept per connection, together with the connection's fingerprint (§6). "Always" grants are stored in this extension's per-project workspace storage (`ExtensionContext.storageUri`), outside the project folder, so a repository can't carry them.
 
 ## 5. MCP server
 
 ### Transport
-The extension starts a **Streamable HTTP MCP server on 127.0.0.1** on a random port, protected by a bearer token, while VS Code is running.
+There is no HTTP server and no TCP port. The extension runs the MCP server on a **local socket**: a Unix socket file on macOS and Linux, a named pipe on Windows. Agents reach it through a small stdio script.
 
-- **Copilot agent mode:** registered automatically through VS Code's MCP server definition provider API.
-- **Claude Code and other agents** connect through a **stdio shim**, because the port and token change every time VS Code starts:
-  - On startup, each VS Code window writes its project path, port and token to a file only the user can read (`~/.vscode-sqltools-mcp/instances/<id>.json`).
-  - The shim picks the window whose project folder contains the agent's working directory (the deepest match wins), so an agent sees only the connections of the project it works in.
-  - The shim forwards every request to that window. If VS Code isn't running, it returns a clear error.
-  - The command *"SQLTools MCP: Connect an Agent…"* shows the setup, for example `claude mcp add sqltools -- npx -y sqltools-mcp@latest`.
-  - **Delivery:** the shim is published to npm by GitHub Actions on each release tag. Agents run it with `@latest`, so they pick up a new shim on their next start. The shim stays a thin forwarder, exchanges a protocol version with the extension, and reports a clear error when the two don't match. It requires Node.js.
+- **The socket.** On startup, each VS Code window listens on `~/.vscode-sqltools-mcp/instances/<id>.sock` (on Windows, a named pipe) and writes `instances/<id>.json` with its folders (one, or several in a multi-root workspace), socket path, process ID and protocol version, and rewrites it when folders are added to or removed from the window. The folder is readable only by the user.
+- **The script** (`npx -y sqltools-mcp@latest`) is what agents run as an ordinary stdio MCP server. It picks the window that has a folder containing the agent's working directory (any folder of a multi-root workspace counts; the deepest match wins), connects to its socket, exchanges a protocol version, and then copies MCP messages both ways unchanged. It knows nothing about tools or permissions. If no window matches, VS Code isn't running or the versions differ, it answers the MCP handshake itself and every tool returns a clear error.
+- **Copilot agent mode** uses the same script: the extension registers it as a stdio MCP server (`McpStdioServerDefinition`), run with VS Code's own Node.
+- **Setup for other agents:** the command *"SQLTools MCP: Connect an Agent…"* shows it, for example `claude mcp add sqltools -- npx -y sqltools-mcp@latest`.
+- **Delivery:** the script is published to npm by GitHub Actions on each release tag. Because it only pipes bytes, it rarely changes, and `@latest` can't drift from the installed extension in behaviour. It requires Node.js.
 
 ### Tools
 
@@ -101,20 +104,22 @@ The extension starts a **Streamable HTTP MCP server on 127.0.0.1** on a random p
 
 ## 6. Safety
 
-- **Access is requested in the agent session.** Every connection starts at `none`. The first time an agent uses one, the MCP server asks the user through **MCP elicitation**, which the agent client shows as a prompt: *"Allow read-only access to Local Postgres?"* with Deny, Allow once, Allow for this session, and Always allow. Only the user can answer it.
-- **Writes ask again.** `run_query` checks the SQL with `isReadOnlySql` (packages/mcp). Anything it can't prove read-only counts as a write and, on a read-only grant, triggers a prompt that shows the statement: *"Allow write access to Local Postgres? `UPDATE …`"*.
+- **Every caller is untrusted.** An agent that can run shell commands could connect to the socket directly and skip the script, and the socket folder's permissions don't stop it, because the agent runs as the same user. So the extension checks every call itself, and only a dialog in VS Code, which the agent can't see or answer, grants access. MCP elicitation is not used.
+- **Two permissions per connection: read and write.** `run_query` checks the SQL with `isReadOnlySql` (packages/mcp): anything it can't prove read-only needs write. Both are asked the same way, with the statement shown: *"Allow agents to write to Local Postgres? `UPDATE …`"*. A write grant also allows reads on that connection.
+- **Choices:** Deny, Allow once, This session (until VS Code closes), Always (stored in workspace storage), and All current connections.
+- **"All current connections"** stores one grant per connection that exists at that moment. It is not a wildcard: a connection added later has no grant, so its first use asks.
+- **A changed connection asks again.** Each grant stores the connection's fingerprint: a salted SHA-256 of its SQLTools settings, every field except runtime state such as `isConnected`. If anything changes (server, database, user, driver options, even the name), the fingerprint no longer matches, the grant is dropped, and the next use asks again. Session grants work the same way.
+- **No global bypass.** There is no setting that grants access without asking.
 - **What the read-only check is.** It works on the SQL text: it strips comments, strings and quoted identifiers, then requires every statement to start with a read keyword (`SELECT`, `WITH`, `SHOW`, `EXPLAIN`, …) and to contain no write keyword (`INSERT`, `INTO`, `SET`, `CALL`, …, and `FOR UPDATE`). It errs toward "write". It can't see side effects inside functions (`SELECT nextval(…)`), and SQLTools drivers have no read-only mode to fall back on, so the extension tells users to give agents a database user with only the rights they need.
-- **Remembered grants** ("Always allow") are stored in workspace storage, listed by *"SQLTools MCP: Manage Agent Access…"*, and can be revoked there.
-- **Global default.** The user setting `sqltoolsMcp.agentAccess.default` sets the starting access for every connection: `ask` (default), `read-only` (reads without asking; writes prompt), or `read-write` (no prompts). It has `application` scope, so a project's `.vscode/settings.json` can't change it. When it isn't `ask`, the status bar shows a warning.
-- **Per-connection override.** The workspace-storage grants can pin any connection to `ask` regardless of the global default, for sensitive databases.
-- **Fallback:** if the agent client doesn't support elicitation, the same prompt appears as a VS Code modal dialog.
+- **Revoking:** *"SQLTools MCP: Manage Agent Access…"* lists grants per connection and removes them.
+- **Getting the user's attention.** When VS Code isn't the focused app, the dialog also raises a system notification. An unanswered dialog times out and the tool returns an error.
 - **Limits:** maximum rows returned (default 500), maximum result size, and a timeout. Results are truncated with a notice.
 - **Audit:** every agent query is written to an "SQLTools MCP: Agent Activity" output channel.
 
 ## 7. Milestones
 
 1. **M0, skeleton (done):** monorepo, build, lint and tests in CI; the SQLTools bridge (list connections, connect, query); the read-only SQL check; extension tests in VS Code with SQLTools installed.
-2. **M1, MCP server:** HTTP MCP server, `list_connections` and `run_query`, Copilot registration, the stdio shim and the *Connect an Agent* command.
-3. **M2, access control:** elicitation prompts, grants, the global default, the modal fallback, limits and the audit channel.
+2. **M1, MCP server:** MCP server on the local socket, `list_connections` and `run_query`, the stdio pipe script, Copilot registration and the *Connect an Agent* command.
+3. **M2, access control:** read and write grants with VS Code dialogs, connection fingerprints, *Manage Agent Access*, limits and the audit channel.
 4. **M3, schema tools:** `list_tables`, `describe_table`, `sample_rows` for the drivers SQLTools ships (PostgreSQL, MySQL, MSSQL, SQLite).
 5. **Public release:** make the repo public, publish to the Marketplace, Open VSX and npm.

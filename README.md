@@ -9,8 +9,8 @@ Status: early development (M0: skeleton and SQLTools bridge). See the [design](d
 | Path | What it is |
 |---|---|
 | `packages/extension` | The VS Code extension, published as `ant2012.vscode-sqltools-mcp` |
-| `packages/mcp` | MCP server shared code: tool names, shim protocol, read-only SQL check |
-| `packages/mcp-shim` | stdio shim, published to npm as `sqltools-mcp` |
+| `packages/mcp` | Shared code: tool names, pipe protocol, read-only SQL check |
+| `packages/mcp-shim` | stdio pipe script, published to npm as `sqltools-mcp` |
 
 ## Development
 
