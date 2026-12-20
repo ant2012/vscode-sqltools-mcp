@@ -118,7 +118,7 @@ There is no HTTP server and no TCP port. The extension runs the MCP server on a 
 
 ## 7. Milestones
 
-1. **M0, skeleton (done):** monorepo, build, lint and tests in CI; the SQLTools bridge (list connections, connect, query); the read-only SQL check; extension tests in VS Code with SQLTools installed.
+1. **M0, skeleton (done):** monorepo, build, lint and tests in CI; the SQLTools bridge (list connections, connect, query); the read-only SQL check; extension tests in VS Code with SQLTools and its MySQL driver installed, running real queries against a test MySQL.
 2. **M1, MCP server:** MCP server on the local socket, `list_connections` and `run_query`, the stdio pipe script, Copilot registration and the *Connect an Agent* command.
 3. **M2, access control:** read and write grants with VS Code dialogs, connection fingerprints, *Manage Agent Access*, limits and the audit channel.
 4. **M3, schema tools:** `list_tables`, `describe_table`, `sample_rows` for the drivers SQLTools ships (PostgreSQL, MySQL, MSSQL, SQLite).

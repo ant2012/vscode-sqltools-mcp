@@ -11,6 +11,7 @@ Status: early development (M0: skeleton and SQLTools bridge). See the [design](d
 | `packages/extension` | The VS Code extension, published as `ant2012.vscode-sqltools-mcp` |
 | `packages/mcp` | Shared code: tool names, pipe protocol, read-only SQL check |
 | `packages/mcp-shim` | stdio pipe script, published to npm as `sqltools-mcp` |
+| `dev/` | Test MySQL in Docker |
 
 ## Development
 
@@ -22,6 +23,8 @@ npm run build             # compile all packages and bundle the extension
 npm run lint
 npm test                  # unit tests
 npm run test:extension    # extension tests in a real VS Code with SQLTools installed
+npm run db:up             # start the test MySQL (Docker)
+DB_TESTS=1 npm run test:extension   # also run queries through SQLTools against it
 npm run package           # build a .vsix into dist/
 ```
 

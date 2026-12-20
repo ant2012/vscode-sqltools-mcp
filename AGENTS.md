@@ -14,10 +14,13 @@ It grew out of `vscode-datasources` (github.com/ant2012/vscode-datasources), whi
 - **Repo:** github.com/ant2012/vscode-sqltools-mcp, private for now and to be made public at release. License: MIT.
 
 ## Structure
-A TypeScript monorepo (npm workspaces, TypeScript 6.0, esbuild, ESLint, Vitest). Commands: `npm run build`, `npm run lint`, `npm test`, `npm run test:extension` (loads the extension in a real VS Code with SQLTools installed from the Marketplace), `npm run package` (.vsix into `dist/`). CI: `.github/workflows/ci.yml`. Each package keeps code in `src/` and tests in `test/` (never mixed): Vitest unit tests in `test/**/*.test.ts`, and the extension's in-VS Code tests in `packages/extension/test/vscode/`.
+A TypeScript monorepo (npm workspaces, TypeScript 6.0, esbuild, ESLint, Vitest). Commands: `npm run build`, `npm run lint`, `npm test`, `npm run test:extension` (loads the extension in a real VS Code with SQLTools and its MySQL driver installed from the Marketplace; with `DB_TESTS=1` it also runs queries through SQLTools against the test MySQL), `npm run package` (.vsix into `dist/`). CI: `.github/workflows/ci.yml`. Each package keeps code in `src/` and tests in `test/` (never mixed): Vitest unit tests in `test/**/*.test.ts`, and the extension's in-VS Code tests in `packages/extension/test/vscode/`.
 - `packages/extension`: the VS Code extension (MCP server on a local socket, access control, SQLTools bridge)
 - `packages/mcp`: tool names, pipe protocol, read-only SQL check, connection fingerprints; no VS Code dependency
 - `packages/mcp-shim`: stdio pipe script published to npm as `sqltools-mcp`; agents run it with `npx -y sqltools-mcp@latest`, and it pipes MCP messages to the socket of the matching VS Code window
+
+## Local test database
+`dev/docker-compose.yml` runs MySQL 8.4 on 127.0.0.1:53306 (database `shop`, user and password `dev`) with sample "shop" data; details in `dev/README.md`. `npm run db:up` starts it. The fixture connection "Dev MySQL" in `packages/extension/test/vscode/fixture/.vscode/settings.json` points at it. The vscode-datasources dev MySQL uses the same port and data, so either works. In non-login shells the docker CLI is at `~/.docker/bin/docker`.
 
 ## Working with the owner
 - Keep answers short. Say yes or no when that's enough, without long explanations.

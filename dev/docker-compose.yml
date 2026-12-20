@@ -1,0 +1,25 @@
+# Local MySQL for the end-to-end tests (DB_TESTS=1 npm run test:extension).
+# Start:  npm run db:up      Stop:  npm run db:down   (add -v to wipe data)
+# These credentials are for local testing only.
+name: vscode-sqltools-mcp-dev
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: dev
+      MYSQL_USER: dev
+      MYSQL_PASSWORD: dev
+      MYSQL_DATABASE: shop
+    ports:
+      - "127.0.0.1:53306:3306"
+    volumes:
+      - ./seed/mysql.sql:/docker-entrypoint-initdb.d/01-seed.sql:ro
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-udev", "-pdev"]
+      interval: 5s
+      retries: 30
+
+volumes:
+  mysql-data:

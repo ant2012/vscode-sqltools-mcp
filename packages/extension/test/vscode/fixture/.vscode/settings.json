@@ -4,6 +4,15 @@
       "name": "Fixture SQLite",
       "driver": "SQLite",
       "database": "fixture.db"
+    },
+    {
+      "name": "Dev MySQL",
+      "driver": "MySQL",
+      "server": "127.0.0.1",
+      "port": 53306,
+      "database": "shop",
+      "username": "dev",
+      "password": "dev"
     }
   ]
 }

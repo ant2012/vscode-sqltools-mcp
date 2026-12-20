@@ -33,17 +33,21 @@ jobs:
       - run: npm test
 
   extension:
-    name: VS Code with SQLTools
+    name: VS Code with SQLTools and MySQL
     runs-on: ubuntu-latest
+    env:
+      DB_TESTS: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
+      - name: Start test MySQL
+        run: npm run db:up
       - run: npm ci
       - run: npm run build
-      - name: Extension tests in VS Code
+      - name: Extension tests in VS Code, with queries through SQLTools
         run: xvfb-run -a npm run test:extension
       - name: Package .vsix
         run: npm run package
