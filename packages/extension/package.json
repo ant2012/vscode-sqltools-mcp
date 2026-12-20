@@ -1,0 +1,46 @@
+{
+  "name": "vscode-sqltools-mcp",
+  "displayName": "MCP for SQLTools",
+  "description": "Gives Claude Code, Copilot and other AI agents controlled access to your SQLTools connections through an MCP server.",
+  "version": "0.0.0",
+  "publisher": "ant2012",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ant2012/vscode-sqltools-mcp.git",
+    "directory": "packages/extension"
+  },
+  "engines": {
+    "vscode": "^1.150.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "keywords": ["sqltools", "mcp", "database", "sql", "agent"],
+  "extensionDependencies": [
+    "mtxr.sqltools"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "sqltoolsMcp.listConnections",
+        "title": "List Connections Available to Agents",
+        "category": "SQLTools MCP"
+      }
+    ]
+  },
+  "scripts": {
+    "bundle": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --minify --sourcemap --outfile=dist/extension.js",
+    "test:vscode": "tsc -b test/vscode && npm run bundle && vscode-test",
+    "package": "npm run bundle && mkdir -p ../../dist && vsce package --no-dependencies --out ../../dist/"
+  },
+  "dependencies": {
+    "@vscode-sqltools-mcp/mcp": "0.0.0"
+  }
+}

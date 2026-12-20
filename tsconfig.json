@@ -1,0 +1,8 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/mcp" },
+    { "path": "packages/mcp-shim" },
+    { "path": "packages/extension" }
+  ]
+}

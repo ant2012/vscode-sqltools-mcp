@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "composite": false, "noEmit": true, "types": ["node"] },
+  "include": ["packages/*/test/**/*.ts"],
+  "exclude": ["packages/extension/test/vscode/**"]
+}

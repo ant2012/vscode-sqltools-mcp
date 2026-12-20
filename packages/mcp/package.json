@@ -1,0 +1,9 @@
+{
+  "name": "@vscode-sqltools-mcp/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"]
+}

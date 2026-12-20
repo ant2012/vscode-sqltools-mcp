@@ -1,0 +1,9 @@
+{
+  "sqltools.connections": [
+    {
+      "name": "Fixture SQLite",
+      "driver": "SQLite",
+      "database": "fixture.db"
+    }
+  ]
+}

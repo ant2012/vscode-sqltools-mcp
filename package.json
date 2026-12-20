@@ -1,0 +1,42 @@
+{
+  "name": "vscode-sqltools-mcp-monorepo",
+  "private": true,
+  "license": "MIT",
+  "workspaces": [
+    "packages/mcp",
+    "packages/mcp-shim",
+    "packages/extension"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -b && npm run bundle -w vscode-sqltools-mcp",
+    "typecheck": "tsc -b && tsc -p tsconfig.tests.json",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:extension": "npm run test:vscode -w vscode-sqltools-mcp",
+    "package": "npm run package -w vscode-sqltools-mcp",
+    "clean": "tsc -b --clean && rm -rf packages/*/dist"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.20.8",
+    "@types/vscode": "~1.150.0",
+    "@vscode/test-cli": "^0.0.16",
+    "@vscode/test-electron": "^4.0.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "@vscode/vsce-sign@2.1.1": true,
+    "fsevents": false
+  }
+}
