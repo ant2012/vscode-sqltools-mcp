@@ -5,3 +5,5 @@ out/
 .DS_Store
 .vscode-test/
 *.tsbuildinfo
+/.vscode/*
+!/.vscode/launch.json
