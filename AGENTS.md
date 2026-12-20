@@ -3,8 +3,6 @@
 ## What this project is
 An open-source VS Code extension that gives AI agents (Claude Code, Copilot agent mode, others) controlled access to the database connections configured in the SQLTools extension (`mtxr.sqltools`), through an MCP server. Design: `docs/design.md`.
 
-It grew out of `vscode-datasources` (github.com/ant2012/vscode-datasources), which built its own database UI and drivers. This project drops both and relies on SQLTools instead.
-
 ## Decisions made so far
 - **SQLTools does the database work.** Connections, drivers and passwords stay in SQLTools. The extension talks to the SQLTools language server through the `client` that SQLTools' `activate()` returns (see `packages/extension/src/sqltools.ts` and design §3). No drivers of our own, no database UI.
 - **Name:** Marketplace display name "MCP for SQLTools", extension ID `ant2012.vscode-sqltools-mcp`, npm shim `sqltools-mcp`, settings and commands under `sqltoolsMcp.*`. Don't brand it as an official SQLTools product, and don't start names with "VS" or "Visual Studio" (Microsoft trademark guidelines).
@@ -21,7 +19,7 @@ A TypeScript monorepo (npm workspaces, TypeScript 6.0, esbuild, ESLint, Vitest).
 - `SQLTOOLS_MCP_HOME` moves `~/.vscode-sqltools-mcp` (the extension tests use a temporary folder); `SQLTOOLS_MCP_SOCKET` makes the script skip the window lookup.
 
 ## Local test database
-`dev/docker-compose.yml` runs MySQL 8.4 on 127.0.0.1:53306 (database `shop`, user and password `dev`) with sample "shop" data; details in `dev/README.md`. `npm run db:up` starts it. The fixture connection "Dev MySQL" in `packages/extension/test/vscode/fixture/.vscode/settings.json` points at it. The vscode-datasources dev MySQL uses the same port and data, so either works. In non-login shells the docker CLI is at `~/.docker/bin/docker`.
+`dev/docker-compose.yml` runs MySQL 8.4 on 127.0.0.1:53306 (database `shop`, user and password `dev`) with sample "shop" data; details in `dev/README.md`. `npm run db:up` starts it. The fixture connection "Dev MySQL" in `packages/extension/test/vscode/fixture/.vscode/settings.json` points at it. In non-login shells the docker CLI is at `~/.docker/bin/docker`.
 
 ## Working with the owner
 - Keep answers short. Say yes or no when that's enough, without long explanations.

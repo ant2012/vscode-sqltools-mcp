@@ -12,4 +12,4 @@ npm run db:down                                 # stop (data is kept; add -v to 
 |---|---|---|---|
 | 127.0.0.1:53306 | shop | dev | dev |
 
-These credentials are for local testing only. The port matches the MySQL in `vscode-datasources/dev`, which holds the same data, so either one works; only one can run at a time.
+These credentials are for local testing only.
