@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import * as vscode from 'vscode';
+import type { AccessRequest, Choice } from '../../src/access';
 import type { ExtensionApi } from '../../src/extension';
 
 suite('MCP for SQLTools extension', () => {
@@ -18,7 +19,9 @@ suite('MCP for SQLTools extension', () => {
 
   test('registers its commands', async () => {
     const commands = await vscode.commands.getCommands(true);
-    assert.ok(commands.includes('sqltoolsMcp.listConnections'));
+    for (const id of ['listConnections', 'connectAgent', 'manageAccess', 'showActivity']) {
+      assert.ok(commands.includes(`sqltoolsMcp.${id}`), `sqltoolsMcp.${id} is registered`);
+    }
   });
 
   test('reads the connections SQLTools has in this window', async () => {
@@ -85,6 +88,8 @@ suite('MCP over the socket, through the pipe script', () => {
 
   suiteSetup(async () => {
     api = await vscode.extensions.getExtension<ExtensionApi>('ant2012.vscode-sqltools-mcp')!.activate();
+    // Never show a real modal dialog in tests: it would wait for a click.
+    api.access.prompt = async () => 'deny';
     const folder = vscode.workspace.workspaceFolders![0].uri.fsPath;
     client = new Client({ name: 'test', version: '0.0.0' });
     // Like an agent started in the project folder: the script finds this window by its folder.
@@ -146,21 +151,72 @@ suite('MCP over the socket, through the pipe script', () => {
     );
   });
 
-  test('run_query refuses writes', async () => {
-    const { text, isError } = await call('run_query', { connection: 'Dev MySQL', sql: 'DELETE FROM customers' });
+  /** Answers the access dialogs in place of the user, and records what was asked. */
+  function answer(...choices: Choice[]): AccessRequest[] {
+    const asked: AccessRequest[] = [];
+    api.access.prompt = async (request) => {
+      asked.push(request);
+      return choices.shift() ?? 'deny';
+    };
+    return asked;
+  }
+
+  test('run_query asks for read access and does nothing on Deny', async () => {
+    await api.access.revoke();
+    const asked = answer('deny');
+    const { text, isError } = await call('run_query', { connection: 'Fixture SQLite', sql: 'SELECT 1' });
     assert.ok(isError);
-    assert.match(text, /read-only/);
+    assert.match(text, /did not allow read access/);
+    assert.deepStrictEqual(asked.map((a) => [a.connection.name, a.level, a.sql]), [['Fixture SQLite', 'read', 'SELECT 1']]);
   });
 
-  test('run_query returns rows (needs the dev MySQL; DB_TESTS=1)', async function () {
+  test('run_query asks for write access for SQL that may write', async () => {
+    await api.access.revoke();
+    const asked = answer('deny');
+    const { isError } = await call('run_query', { connection: 'Dev MySQL', sql: 'DELETE FROM customers' });
+    assert.ok(isError);
+    assert.deepStrictEqual(asked.map((a) => a.level), ['write']);
+  });
+
+  test('"Always" is remembered and shown by list_connections', async () => {
+    await api.access.revoke();
+    answer('always');
+    // The query fails (the SQLite driver isn't installed), but access was granted first.
+    await call('run_query', { connection: 'Fixture SQLite', sql: 'SELECT 1' });
+    const connections = JSON.parse((await call('list_connections')).text) as { name: string; access: string }[];
+    assert.deepStrictEqual(
+      Object.fromEntries(connections.map((c) => [c.name, c.access])),
+      { 'Dev MySQL': 'none', 'Fixture SQLite': 'read' },
+    );
+    await api.access.revoke();
+  });
+
+  test('run_query returns rows after the user allows reads (needs the dev MySQL; DB_TESTS=1)', async function () {
     if (!process.env.DB_TESTS) {
       this.skip();
     }
+    await api.access.revoke();
     await vscode.extensions.getExtension('mtxr.sqltools-driver-mysql')!.activate();
+    const asked = answer('session');
     const { text, isError } = await call('run_query', { connection: 'Dev MySQL', sql: 'SELECT COUNT(*) AS n FROM customers' });
     assert.ok(!isError, text);
     const [statement] = JSON.parse(text) as { columns: string[]; rows: { n: unknown }[] }[];
     assert.deepStrictEqual(statement.columns, ['n']);
     assert.strictEqual(Number(statement.rows[0].n), 5);
+    // The session grant covers the next read without asking.
+    await call('run_query', { connection: 'Dev MySQL', sql: 'SELECT 1' });
+    assert.strictEqual(asked.length, 1);
+  });
+
+  test('run_query runs a write once the user allows it (needs the dev MySQL; DB_TESTS=1)', async function () {
+    if (!process.env.DB_TESTS) {
+      this.skip();
+    }
+    await api.access.revoke();
+    const asked = answer('once');
+    const { text, isError } = await call('run_query', { connection: 'Dev MySQL', sql: 'UPDATE customers SET name = name WHERE id = 1' });
+    assert.ok(!isError, text);
+    assert.deepStrictEqual(asked.map((a) => a.level), ['write']);
+    await api.access.revoke();
   });
 });

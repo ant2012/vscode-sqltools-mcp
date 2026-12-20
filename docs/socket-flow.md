@@ -96,9 +96,9 @@ sequenceDiagram
   Script-->>Agent: (piped)
 ```
 
-- If the user denies, or doesn't answer before the timeout, the tool returns an error and nothing reaches SQLTools.
+- If the user denies, or doesn't answer within 5 minutes, the tool returns an error and nothing reaches SQLTools.
 - See "Permissions" below for how grants are kept and when they reset.
-- When VS Code isn't the focused app, the dialog also raises a system notification, so a user working in a terminal knows to switch.
+- When VS Code isn't the focused app, a system notification (macOS and Linux) tells a user working in a terminal to switch.
 
 ## Permissions
 
