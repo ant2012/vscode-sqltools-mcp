@@ -38,4 +38,4 @@ gitGraph
    - publishes the shim to **npm** as `sqltools-mcp`
    - creates a **GitHub Release** with the `.vsix` attached and the changelog entry as notes
 
-The release workflow needs these repository secrets: `VSCE_PAT` (Azure DevOps token for the `ant2012` Marketplace publisher), `OVSX_PAT` (Open VSX token), and npm access (an `NPM_TOKEN` secret or npm trusted publishing from GitHub Actions).
+The release workflow needs these repository secrets: `VSCE_PAT` (Azure DevOps token for the `ant2012` Marketplace publisher), `OVSX_PAT` (Open VSX token), and `NPM_TOKEN` (an npm granular access token that can publish `sqltools-mcp`). The workflow is `.github/workflows/release.yml`.

@@ -1,7 +1,8 @@
 **
 !dist/extension.js
 !dist/shim.js
-!media/**
+!media/icon.png
 !package.json
 !README.md
+!CHANGELOG.md
 !LICENSE

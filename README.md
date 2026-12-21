@@ -2,7 +2,7 @@
 
 A VS Code extension that gives Claude Code, Copilot agent mode and other AI agents controlled access to the connections you already have in [SQLTools](https://marketplace.visualstudio.com/items?itemName=mtxr.sqltools). It runs an MCP server inside VS Code and sends every query through SQLTools and its drivers, so any database SQLTools supports works, and agents never see passwords.
 
-Status: early development (M3: MCP tools `list_connections`, `list_tables`, `describe_table`, `sample_rows` and `run_query`, with per-connection read and write approval in VS Code). See the [design](docs/design.md).
+Install it from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=ant2012.vscode-sqltools-mcp) or [Open VSX](https://open-vsx.org/extension/ant2012/vscode-sqltools-mcp). How to use it: [extension README](packages/extension/README.md). How it works: [design](docs/design.md).
 
 ## Repository layout
 
