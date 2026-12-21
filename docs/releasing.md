@@ -38,4 +38,4 @@ gitGraph
    - publishes the shim to **npm** as `sqltools-mcp`
    - creates a **GitHub Release** with the `.vsix` attached and the changelog entry as notes
 
-The release workflow publishes to the VS Code Marketplace with trusted publishing: the `ant2012` publisher has a policy (Marketplace → Manage → Trusted Publishing) for the repository `ant2012/vscode-sqltools-mcp` and the workflow `release.yml`, so no token is needed. It needs these repository secrets: `OVSX_PAT` (Open VSX token), and `NPM_TOKEN` (an npm granular access token that can publish `sqltools-mcp`). The workflow is `.github/workflows/release.yml`.
+The release workflow publishes to the VS Code Marketplace and Open VSX with trusted publishing, so neither needs a token: the `ant2012` Marketplace publisher (Manage → Trusted Publishing) and the `ant2012` Open VSX namespace (Settings → Trusted Publishers) each have a policy for the repository `ant2012/vscode-sqltools-mcp` and the workflow `release.yml`. npm needs the repository secret `NPM_TOKEN` (an npm granular access token that can publish `sqltools-mcp`). The workflow is `.github/workflows/release.yml`.
