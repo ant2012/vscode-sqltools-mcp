@@ -85,7 +85,7 @@ Things to know:
 
 When the extension or SQLTools fails unexpectedly, the extension sends an error report to the author's [Sentry](https://sentry.io) project, so problems get fixed even when nobody files an issue.
 
-- **Sent:** the error type, its message with personal details removed, the stack trace, the tool that failed, the driver, and the versions of the extension, SQLTools, the driver, VS Code and the OS.
+- **Sent:** the error type, its message with personal details removed, the stack trace, the tool that failed, the driver, and the versions of the extension, SQLTools, the driver, VS Code and the OS. Like any web service, Sentry sees the address the report comes from: it doesn't store it, but keeps the country and city it looks up from it.
 - **Never sent:** SQL, query results, table names, connection settings, user names, passwords, file paths or IP addresses. Every value in the connection's settings is removed from the message, and so are quoted text, emails, URLs, addresses and paths.
 - **Not reported:** expected outcomes, such as a denied dialog, an unknown table, a SQL error from the database or a query that timed out.
 - At most 20 reports per VS Code session, each distinct error once.

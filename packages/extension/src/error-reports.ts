@@ -13,7 +13,7 @@
 import * as crypto from 'node:crypto';
 
 /** The project's DSN. It only lets clients send events, so it ships in the extension. */
-export const SENTRY_DSN = '';
+export const SENTRY_DSN = 'https://501211cf625b746b0e7015ec410654a3@o4512641220870144.ingest.us.sentry.io/4512641254096896';
 
 /** Each distinct error is sent once per session, and at most this many reports in all. */
 export const MAX_REPORTS_PER_SESSION = 20;
