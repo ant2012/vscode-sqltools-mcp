@@ -6,7 +6,7 @@ import { AccessControl, type Grant } from './access';
 import { askInVsCode, manageAccess } from './dialogs';
 import { Instance } from './instance';
 import { createMcpServer, listen } from './mcp-server';
-import { SQLTOOLS_EXTENSION_ID, SqlToolsBridge, connectionId, type SqlToolsApi } from './sqltools';
+import { SQLTOOLS_EXTENSION_ID, SqlToolsBridge, connectionId, type SqlToolsApi, type SqlToolsDriverExports } from './sqltools';
 import type { ToolBackend } from './tools';
 
 export interface ExtensionApi {
@@ -31,10 +31,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   if (!sqltoolsExtension) {
     throw new Error('MCP for SQLTools needs the SQLTools extension (mtxr.sqltools).');
   }
-  const sqltools = new SqlToolsBridge(await sqltoolsExtension.activate(), (conn) =>
-    Promise.resolve(
-      vscode.window.showInputBox({ prompt: `Password for ${conn.name} (SQLTools)`, password: true, ignoreFocusOut: true }),
-    ),
+  const sqltools = new SqlToolsBridge(
+    await sqltoolsExtension.activate(),
+    (conn) =>
+      Promise.resolve(
+        vscode.window.showInputBox({ prompt: `Password for ${conn.name} (SQLTools)`, password: true, ignoreFocusOut: true }),
+      ),
+    async (extensionId) => {
+      const driver = vscode.extensions.getExtension<SqlToolsDriverExports>(extensionId);
+      if (!driver) return undefined;
+      return driver.isActive ? driver.exports : driver.activate();
+    },
   );
   const version = String(context.extension.packageJSON.version ?? '0.0.0');
 

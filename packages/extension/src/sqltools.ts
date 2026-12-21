@@ -52,6 +52,23 @@ export interface SqlToolsApi {
   client: {
     sendRequest<R>(method: string, params?: unknown): Promise<R>;
   };
+  /** Resources drivers register, such as `driver/<name>/extension-id`. */
+  resourcesMap?(): Map<string, unknown>;
+}
+
+/**
+ * What a SQLTools driver extension exports. Before connecting, SQLTools calls its
+ * resolveConnection hook, which fills in credentials, for example the password saved in
+ * SQLTools' credential store (VS Code secret storage) when the connection has none in settings.
+ */
+export interface SqlToolsDriverExports {
+  resolveConnection?(args: { connInfo: SqlToolsConnection }): Promise<SqlToolsConnection>;
+}
+
+/** The extension ID of the driver that handles `driver`, as the driver registered it. */
+export function driverExtensionId(api: SqlToolsApi, driver: string): string | undefined {
+  const id = api.resourcesMap?.().get(`driver/${driver}/extension-id`);
+  return typeof id === 'string' ? id : undefined;
 }
 
 /** The same ID SQLTools computes in util/connection getConnectionId(). */
@@ -71,7 +88,19 @@ export class SqlToolsBridge {
     private readonly api: SqlToolsApi,
     /** Asks the user for a password when a connection has askForPassword and none is cached. */
     private readonly askPassword: (conn: SqlToolsConnection) => Promise<string | undefined>,
+    /** The driver extension's exports, for its resolveConnection hook. */
+    private readonly driverExports: (extensionId: string) => Promise<SqlToolsDriverExports | undefined> = async () => undefined,
   ) {}
+
+  /** Runs the driver's resolveConnection hook, as SQLTools does before it connects. */
+  private async resolve(conn: SqlToolsConnection): Promise<SqlToolsConnection> {
+    const id = driverExtensionId(this.api, conn.driver);
+    const exports = id ? await this.driverExports(id) : undefined;
+    if (!exports?.resolveConnection) return conn;
+    const unresolved = conn.password;
+    const resolved = await exports.resolveConnection({ connInfo: { ...conn } });
+    return resolved.password !== unresolved ? { ...resolved, isPasswordResolved: true } : resolved;
+  }
 
   /** The connections SQLTools shows in this window (user and workspace settings merged). */
   async listConnections(): Promise<SqlToolsConnection[]> {
@@ -85,8 +114,8 @@ export class SqlToolsBridge {
 
   /** Opens the connection in SQLTools if it isn't open yet, and returns it with its ID. */
   async connect(conn: SqlToolsConnection): Promise<SqlToolsConnection> {
-    const withId = { ...conn, id: connectionId(conn) };
-    if (conn.isConnected) return withId;
+    if (conn.isConnected) return { ...conn, id: connectionId(conn) };
+    const withId = { ...(await this.resolve(conn)), id: connectionId(conn) };
     let password: string | undefined;
     if (conn.askForPassword) {
       password =
