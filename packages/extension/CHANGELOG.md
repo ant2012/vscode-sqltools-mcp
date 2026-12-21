@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Error reports: when the extension or SQLTools fails unexpectedly, an anonymous report goes to the author's Sentry project. It never holds SQL, results or connection details. It follows VS Code's telemetry setting, and `sqltoolsMcp.errorReports` turns it off.
+
 ## 0.2.1
 
 - Releases are published to npm with trusted publishing instead of a token. The extension itself is unchanged.

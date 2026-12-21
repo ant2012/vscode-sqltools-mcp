@@ -16,7 +16,7 @@ await Promise.all([
     entryPoints: ['packages/extension/src/extension.ts'],
     outfile: 'packages/extension/dist/extension.js',
     external: ['vscode'],
-    minify: true,
+    // Not minified, so error reports show real function names and lines.
     sourcemap: true,
   }),
   ...[

@@ -30,6 +30,7 @@ function backend(results: SqlToolsResult[] | Error | Promise<never> = [], allow 
     accessOf: () => 'read' as const,
     authorize: vi.fn(async () => allow),
     audit: (line: string) => void audit.push(line),
+    report: vi.fn(),
   } satisfies ToolBackend;
   return { b, audit };
 }
@@ -113,6 +114,7 @@ describe('run_query', () => {
     const r = await runQuery(b, { connection: 'Local PG', sql: 'select 1' }, { ...DEFAULT_LIMITS, queryTimeoutMs: 20 });
     expect(r.isError).toBe(true);
     expect(r.content[0].text).toMatch(/no answer from SQLTools/);
+    expect(b.report).not.toHaveBeenCalled();
   });
 
   it('marks the call as failed when every statement failed', async () => {
@@ -219,5 +221,35 @@ describe('schema tools', () => {
 describe('nullable', () => {
   it('reads booleans, numbers and YES/NO, the ways drivers report it', () => {
     expect([true, false, 1, 0, 'YES', 'NO', 'no ', undefined, 'maybe'].map(nullable)).toEqual([true, false, true, false, true, false, false, null, null]);
+  });
+});
+
+describe('error reports', () => {
+  it('reports a SQLTools failure with the tool, the driver and the connection\'s strings to scrub', async () => {
+    const { b } = backend(new Error('boom'));
+    await runQuery(b, { connection: 'Local PG', sql: 'select 1' });
+    expect(b.report).toHaveBeenCalledWith(expect.any(Error), {
+      where: 'run_query',
+      driver: 'PostgreSQL',
+      secrets: expect.arrayContaining(['Local PG', 'localhost', 'shop']),
+    });
+  });
+
+  it('reports schema tool failures under the tool name', async () => {
+    const { b } = backend();
+    b.listTables.mockRejectedValueOnce(new Error('boom'));
+    await describeTable(b, { connection: 'Local PG', table: 'orders' });
+    expect(b.report).toHaveBeenCalledWith(expect.any(Error), expect.objectContaining({ where: 'describe_table' }));
+  });
+
+  it('does not report expected outcomes: denials, unknown connections or tables, SQL errors', async () => {
+    const denied = backend([], false);
+    await runQuery(denied.b, { connection: 'Local PG', sql: 'select 1' });
+    const { b } = backend([result({ error: true, messages: ['syntax error'] })]);
+    await runQuery(b, { connection: 'Local PG', sql: 'selec 1' });
+    await runQuery(b, { connection: 'nope', sql: 'select 1' });
+    await describeTable(b, { connection: 'Local PG', table: 'nope' });
+    expect(denied.b.report).not.toHaveBeenCalled();
+    expect(b.report).not.toHaveBeenCalled();
   });
 });

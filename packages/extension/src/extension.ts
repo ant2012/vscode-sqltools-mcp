@@ -1,12 +1,14 @@
 import * as crypto from 'node:crypto';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { ENV_HOME, ENV_SOCKET } from '@vscode-sqltools-mcp/mcp';
 import { AccessControl, type Grant } from './access';
 import { askInVsCode, manageAccess } from './dialogs';
+import { ErrorReporter, SENTRY_DSN, parseDsn } from './error-reports';
 import { Instance } from './instance';
 import { createMcpServer, listen } from './mcp-server';
-import { SQLTOOLS_EXTENSION_ID, SqlToolsBridge, connectionId, type SqlToolsApi, type SqlToolsDriverExports } from './sqltools';
+import { SQLTOOLS_EXTENSION_ID, SqlToolsBridge, connectionId, driverExtensionId, type SqlToolsApi, type SqlToolsDriverExports } from './sqltools';
 import type { ToolBackend } from './tools';
 
 export interface ExtensionApi {
@@ -26,13 +28,55 @@ const SALT_KEY = 'sqltoolsMcp.fingerprintSalt';
 
 const NPX_COMMAND = 'claude mcp add sqltools -- npx -y sqltools-mcp@latest';
 
+/**
+ * Error reports go to Sentry only from the installed extension (not tests or F5 debugging), only
+ * while VS Code's telemetry level allows error reports and `sqltoolsMcp.errorReports` is on.
+ */
+function createReporter(context: vscode.ExtensionContext, api: () => SqlToolsApi | undefined): ErrorReporter {
+  // A logger only to read VS Code's telemetry settings, which it keeps up to date.
+  const levels = vscode.env.createTelemetryLogger({ sendEventData: () => undefined, sendErrorData: () => undefined });
+  context.subscriptions.push(levels);
+  const versionOf = (id: string) => vscode.extensions.getExtension(id)?.packageJSON?.version as string | undefined;
+  return new ErrorReporter(
+    parseDsn(SENTRY_DSN),
+    {
+      extensionVersion: String(context.extension.packageJSON.version ?? '0.0.0'),
+      vscodeVersion: vscode.version,
+      sqltoolsVersion: versionOf(SQLTOOLS_EXTENSION_ID),
+      driverVersion: (driver) => {
+        const a = api();
+        const id = a && driverExtensionId(a, driver);
+        return id ? versionOf(id) : undefined;
+      },
+      os: `${process.platform} ${os.release()}`,
+    },
+    () =>
+      context.extensionMode === vscode.ExtensionMode.Production &&
+      levels.isErrorsEnabled &&
+      vscode.workspace.getConfiguration('sqltoolsMcp').get<boolean>('errorReports', true),
+  );
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<ExtensionApi> {
+  let api: SqlToolsApi | undefined;
+  const reporter = createReporter(context, () => api);
+  try {
+    return await start(context, reporter, (a) => (api = a));
+  } catch (e) {
+    reporter.report(e, { where: 'activate' });
+    throw e;
+  }
+}
+
+async function start(context: vscode.ExtensionContext, reporter: ErrorReporter, setApi: (api: SqlToolsApi) => void): Promise<ExtensionApi> {
   const sqltoolsExtension = vscode.extensions.getExtension<SqlToolsApi>(SQLTOOLS_EXTENSION_ID);
   if (!sqltoolsExtension) {
     throw new Error('MCP for SQLTools needs the SQLTools extension (mtxr.sqltools).');
   }
+  const sqltoolsApi = await sqltoolsExtension.activate();
+  setApi(sqltoolsApi);
   const sqltools = new SqlToolsBridge(
-    await sqltoolsExtension.activate(),
+    sqltoolsApi,
     (conn) =>
       Promise.resolve(
         vscode.window.showInputBox({ prompt: `Password for ${conn.name} (SQLTools)`, password: true, ignoreFocusOut: true }),
@@ -81,6 +125,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     accessOf: (conn) => access.accessOf(conn),
     authorize: (conn, level, action) => access.authorize(conn, level, action, () => sqltools.listConnections()),
     audit: (line) => activity.info(line),
+    report: (error, where) => reporter.report(error, where),
   };
   const shimPath = path.join(context.extensionPath, 'dist', 'shim.js');
 

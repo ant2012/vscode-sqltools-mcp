@@ -4,7 +4,7 @@ Lets AI agents (GitHub Copilot agent mode, Claude Code and any other MCP client)
 
 - **Your connections, your drivers.** Queries go through SQLTools and the driver you already use, so every database SQLTools supports works. Agents never see passwords.
 - **You approve access.** The first time an agent wants to read from or write to a connection, VS Code asks you. You decide whether that's for one query, for this session, or always.
-- **Nothing leaves your machine** apart from the results you allow the agent to see. There is no HTTP server and no open port: the extension talks to agents over a local socket that only your user can reach.
+- **Your data stays on your machine.** Agents see only the results you allow. There is no HTTP server and no open port: the extension talks to agents over a local socket that only your user can reach. The one thing sent out is an anonymous [error report](#error-reports) when the extension itself fails.
 
 This is a community extension. It is not made by or affiliated with the SQLTools project.
 
@@ -80,6 +80,17 @@ Things to know:
 
 - At most 500 rows per statement and about 1 MB of results per call. Longer results are cut, with a note.
 - A query that SQLTools hasn't answered in 60 seconds returns an error. SQLTools can't cancel it, so it may still finish.
+
+## Error reports
+
+When the extension or SQLTools fails unexpectedly, the extension sends an error report to the author's [Sentry](https://sentry.io) project, so problems get fixed even when nobody files an issue.
+
+- **Sent:** the error type, its message with personal details removed, the stack trace, the tool that failed, the driver, and the versions of the extension, SQLTools, the driver, VS Code and the OS. Like any web service, Sentry sees the address the report comes from: it doesn't store it, but keeps the country and city it looks up from it.
+- **Never sent:** SQL, query results, table names, connection settings, user names, passwords, file paths or IP addresses. Every value in the connection's settings is removed from the message, and so are quoted text, emails, URLs, addresses and paths.
+- **Not reported:** expected outcomes, such as a denied dialog, an unknown table, a SQL error from the database or a query that timed out.
+- At most 20 reports per VS Code session, each distinct error once.
+
+Reports follow VS Code's telemetry setting: setting `telemetry.telemetryLevel` to `off` turns them off. To turn off only this extension's reports, set `sqltoolsMcp.errorReports` to `false`.
 
 ## Feedback
 
