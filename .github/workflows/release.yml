@@ -39,7 +39,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "pre=$pre" >> "$GITHUB_OUTPUT"
 
-      - name: Start test MySQL and PostgreSQL
+      - name: Start the test database
         run: npm run db:up
       - run: npm ci
       - run: npm run build

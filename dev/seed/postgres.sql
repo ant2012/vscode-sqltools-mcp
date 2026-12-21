@@ -1,4 +1,4 @@
--- Sample "shop" schema for local testing (PostgreSQL), the same data as mysql.sql.
+-- Sample "shop" schema for local testing (PostgreSQL).
 
 CREATE TABLE customers (
   id          SERIAL PRIMARY KEY,
