@@ -7,7 +7,7 @@ on:
 
 permissions:
   contents: write # the GitHub Release
-  id-token: write # Marketplace and Open VSX trusted publishing, npm provenance
+  id-token: write # trusted publishing to the Marketplace, Open VSX and npm
 
 concurrency: release
 
@@ -65,9 +65,11 @@ jobs:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
 
       - name: Publish sqltools-mcp to npm
-        run: npm publish -w sqltools-mcp --access public --provenance ${{ steps.version.outputs.pre == 'true' && '--tag next' || '' }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        # Trusted publishing (npm 11.5.1 or later, which Node 22 doesn't ship): npm exchanges the
+        # workflow's OIDC token, so there is no npm token. It adds provenance by itself.
+        run: |
+          npm install -g npm@11
+          npm publish -w sqltools-mcp --access public ${{ steps.version.outputs.pre == 'true' && '--tag next' || '' }}
 
       - name: GitHub Release
         run: |

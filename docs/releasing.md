@@ -42,4 +42,4 @@ The workflow is `.github/workflows/release.yml`. How it authenticates:
 
 - **VS Code Marketplace:** trusted publishing, no token. The `ant2012` publisher has a policy (Manage → Trusted Publishing) for the repository `ant2012/vscode-sqltools-mcp` and the workflow `release.yml`.
 - **Open VSX:** the repository secret `OVSX_PAT` (an Open VSX access token for the `ant2012` namespace). Open VSX trusted publishing needs an extension that already has a published version and a verified namespace. Once both hold, register a trusted publisher for `ant2012.vscode-sqltools-mcp` (Settings → Trusted Publishers, workflow `release.yml`) and delete the secret; `ovsx` then uses the workflow's OIDC token.
-- **npm:** the repository secret `NPM_TOKEN` (an npm granular access token that can publish `sqltools-mcp`).
+- **npm:** trusted publishing, no token. The `sqltools-mcp` package has a trusted publisher (package Settings → Trusted Publisher) for the repository `ant2012/vscode-sqltools-mcp` and the workflow `release.yml`, allowed to `npm publish`.

@@ -127,4 +127,4 @@ There is no HTTP server and no TCP port. The extension runs the MCP server on a 
 2. **M1, MCP server (done):** MCP server on the local socket, `list_connections` and `run_query`, the stdio pipe script, Copilot registration and the *Connect an Agent* command.
 3. **M2, access control (done):** read and write grants with VS Code dialogs, connection fingerprints, *Manage Agent Access*, limits and the audit channel.
 4. **M3, schema tools (done):** `list_tables`, `describe_table` and `sample_rows`, from the SQLTools explorer tree; extension tests against MySQL and PostgreSQL.
-5. **Public release:** make the repo public, publish to the Marketplace, Open VSX and npm.
+5. **Public release (done):** 0.2.0 on the VS Code Marketplace, Open VSX and npm; the repository is public.
