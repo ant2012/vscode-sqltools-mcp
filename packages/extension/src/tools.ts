@@ -1,5 +1,6 @@
 import { isReadOnlySql } from '@vscode-sqltools-mcp/mcp';
 import type { Access, Action, Level } from './access';
+import { connectionStrings, type ReportContext } from './error-reports';
 import { connectionId, ItemType, resultMessages, type SqlToolsConnection, type SqlToolsItem, type SqlToolsResult, type TableList } from './sqltools';
 
 /** What the tools need: SQLTools (through the bridge), access control and the audit log. */
@@ -14,7 +15,16 @@ export interface ToolBackend {
   /** Asks the user in VS Code when no grant covers this access. */
   authorize(conn: SqlToolsConnection, level: Level, action: Action): Promise<boolean>;
   audit(line: string): void;
+  /** Sends an error report for a failure in this extension or SQLTools (not for expected outcomes). */
+  report(error: unknown, context: ReportContext): void;
 }
+
+/** What an error report may say about a connection: its driver, and the strings to scrub. */
+export const reportContext = (where: string, conn: SqlToolsConnection): ReportContext => ({
+  where,
+  driver: conn.driver,
+  secrets: connectionStrings(conn),
+});
 
 /** An MCP tool result: text content, flagged as an error when the call failed. */
 export interface ToolResult {
@@ -91,10 +101,13 @@ function fit(statements: Statement[], maxChars: number): Statement[] {
   return out;
 }
 
+/** SQLTools didn't answer in time: usually a slow query, not a bug, so it isn't reported. */
+class QueryTimeout extends Error {}
+
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`no answer from SQLTools after ${ms / 1000} s`)), ms);
+    timer = setTimeout(() => reject(new QueryTimeout(`no answer from SQLTools after ${ms / 1000} s`)), ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
@@ -116,6 +129,7 @@ export async function runQuery(backend: ToolBackend, args: { connection: string;
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
     backend.audit(`FAILED on "${conn.name}": ${reason}`);
+    if (!(e instanceof QueryTimeout)) backend.report(e, reportContext('run_query', conn));
     return error(`SQLTools could not run the query on ${conn.name}: ${reason}`);
   }
   const statements: Statement[] = results.map((r) => {
@@ -166,6 +180,7 @@ async function readTool(
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
     backend.audit(`FAILED on "${conn.name}": ${reason}`);
+    if (!(e instanceof QueryTimeout)) backend.report(e, reportContext(tool.name.split(' ')[0]!, conn));
     return error(`SQLTools could not ${tool.action} on ${conn.name}: ${reason}`);
   }
 }

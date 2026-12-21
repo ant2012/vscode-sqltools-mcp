@@ -3,7 +3,22 @@ import * as net from 'node:net';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { describeTable, listConnections, listTables, runQuery, sampleRows, type ToolBackend } from './tools';
+import { describeTable, listConnections, listTables, runQuery, sampleRows, type ToolBackend, type ToolResult } from './tools';
+
+/**
+ * Runs a tool so that an unexpected exception becomes an error result for the agent and an
+ * error report, instead of a JSON-RPC failure the agent can only work around.
+ */
+function guarded<A>(backend: ToolBackend, name: string, run: (args: A) => Promise<ToolResult>): (args: A) => Promise<ToolResult> {
+  return async (args) => {
+    try {
+      return await run(args);
+    } catch (e) {
+      backend.report(e, { where: name });
+      return { content: [{ type: 'text', text: `${name} failed inside MCP for SQLTools: ${e instanceof Error ? e.message : String(e)}` }], isError: true };
+    }
+  };
+}
 
 /** One MCP server per client connection, with the tools wired to SQLTools. */
 export function createMcpServer(backend: ToolBackend, version: string): McpServer {
@@ -18,7 +33,7 @@ export function createMcpServer(backend: ToolBackend, version: string): McpServe
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    () => listConnections(backend),
+    guarded(backend, 'list_connections', () => listConnections(backend)),
   );
   const connection = z.string().describe('Connection name or ID, from list_connections.');
   const table = z
@@ -33,7 +48,7 @@ export function createMcpServer(backend: ToolBackend, version: string): McpServe
       inputSchema: { connection },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    (args) => listTables(backend, args),
+    guarded(backend, 'list_tables', (args: { connection: string }) => listTables(backend, args)),
   );
   server.registerTool(
     'describe_table',
@@ -43,7 +58,7 @@ export function createMcpServer(backend: ToolBackend, version: string): McpServe
       inputSchema: { connection, table },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    (args) => describeTable(backend, args),
+    guarded(backend, 'describe_table', (args: { connection: string; table: string }) => describeTable(backend, args)),
   );
   server.registerTool(
     'sample_rows',
@@ -57,7 +72,7 @@ export function createMcpServer(backend: ToolBackend, version: string): McpServe
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    (args) => sampleRows(backend, args),
+    guarded(backend, 'sample_rows', (args: { connection: string; table: string; limit?: number }) => sampleRows(backend, args)),
   );
   server.registerTool(
     'run_query',
@@ -73,7 +88,7 @@ export function createMcpServer(backend: ToolBackend, version: string): McpServe
       },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
-    (args) => runQuery(backend, args),
+    guarded(backend, 'run_query', (args: { connection: string; sql: string }) => runQuery(backend, args)),
   );
   return server;
 }

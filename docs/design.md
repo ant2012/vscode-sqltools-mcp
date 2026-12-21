@@ -121,7 +121,17 @@ There is no HTTP server and no TCP port. The extension runs the MCP server on a 
 - **Limits:** at most 500 rows per statement and 1,000,000 characters of JSON per result; rows beyond that are cut, with a notice. A query that SQLTools hasn't answered in 60 seconds returns an error; SQLTools can't cancel it, so it may still finish.
 - **Audit:** every agent query, its access level, the user's answer to each dialog and the outcome are written to the "SQLTools MCP: Agent Activity" output channel (*"SQLTools MCP: Show Agent Activity"*).
 
-## 7. Milestones
+## 7. Error reports
+
+Agents often work around a failing tool instead of telling anyone, so the extension reports its own failures to Sentry.
+
+- **What is reported:** an exception thrown by a tool handler, by the SQLTools bridge, or by activation. Expected outcomes are not: denials, unknown connections or tables, SQL errors that the database returned, and queries SQLTools didn't answer within the timeout.
+- **What a report holds:** error type, scrubbed message, stack frames (file base names only), the tool (`where`), driver and its version, and the extension, SQLTools, VS Code and OS versions. `user.ip_address` is `null`, and there is no server name or user id.
+- **Scrubbing** (`scrub` in `error-reports.ts`): every string and number in the connection's SQLTools settings is replaced with `<conn>`, longest first; then quoted text, emails, URLs, IPv4 and IPv6 addresses and file paths are replaced. SQL and results are never put in a report.
+- **When it sends:** only in the Marketplace build (`ExtensionMode.Production`), only while VS Code's `isErrorsEnabled` is true (`telemetry.telemetryLevel` is `all`, `error` or `crash`), and while `sqltoolsMcp.errorReports` is `true` (the default). Each distinct error (place, type, message, top frame) is sent once per session, at most 20 per session.
+- **How:** a POST of a Sentry envelope to the project's DSN with `fetch`, fire and forget. No Sentry SDK: it would hook into the extension host that all extensions share. The bundle isn't minified, so stack frames name real functions.
+
+## 8. Milestones
 
 1. **M0, skeleton (done):** monorepo, build, lint and tests in CI; the SQLTools bridge (list connections, connect, query); the read-only SQL check; extension tests in VS Code with SQLTools and its MySQL driver installed, running real queries against a test MySQL.
 2. **M1, MCP server (done):** MCP server on the local socket, `list_connections` and `run_query`, the stdio pipe script, Copilot registration and the *Connect an Agent* command.

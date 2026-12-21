@@ -69,7 +69,21 @@
         "id": "sqltoolsMcp",
         "label": "SQLTools"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "MCP for SQLTools",
+      "properties": {
+        "sqltoolsMcp.errorReports": {
+          "type": "boolean",
+          "default": true,
+          "tags": [
+            "telemetry",
+            "usesOnlineServices"
+          ],
+          "markdownDescription": "Send a report to the extension's developer when MCP for SQLTools or SQLTools fails. Reports never contain SQL, results or connection details. Also off when VS Code's `#telemetry.telemetryLevel#` is `off` or `crash`."
+        }
+      }
+    }
   },
   "scripts": {
     "bundle": "node ../../scripts/bundle.mjs",
