@@ -57,8 +57,12 @@ jobs:
         run: npx vsce publish --oidc --packagePath dist/vscode-sqltools-mcp-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
 
       - name: Publish to Open VSX
-        # Trusted publishing, like the Marketplace: the workflow's OIDC token, no access token.
-        run: npx ovsx publish --trusted-publishing dist/vscode-sqltools-mcp-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
+        # Uses OVSX_PAT while that secret exists. Open VSX trusted publishing needs an extension that
+        # is already published and a verified namespace; once it is set up, delete the secret and
+        # ovsx switches to the workflow's OIDC token by itself.
+        run: npx ovsx publish dist/vscode-sqltools-mcp-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
 
       - name: Publish sqltools-mcp to npm
         run: npm publish -w sqltools-mcp --access public --provenance ${{ steps.version.outputs.pre == 'true' && '--tag next' || '' }}
