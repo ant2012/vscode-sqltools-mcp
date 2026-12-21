@@ -7,7 +7,7 @@ on:
 
 permissions:
   contents: write # the GitHub Release
-  id-token: write # npm provenance
+  id-token: write # Marketplace trusted publishing and npm provenance
 
 concurrency: release
 
@@ -53,9 +53,8 @@ jobs:
         run: npm run package -- ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
 
       - name: Publish to the VS Code Marketplace
-        run: npx vsce publish --packagePath dist/vscode-sqltools-mcp-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        # Trusted publishing: the Marketplace accepts this workflow's GitHub OIDC token (no PAT).
+        run: npx vsce publish --oidc --packagePath dist/vscode-sqltools-mcp-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
 
       - name: Publish to Open VSX
         run: npx ovsx publish dist/vscode-sqltools-mcp-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
