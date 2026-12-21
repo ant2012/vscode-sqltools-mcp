@@ -5,7 +5,7 @@ export type Level = 'read' | 'write';
 export type Access = 'none' | Level;
 
 /** The user's answer to an access dialog. */
-export type Choice = 'deny' | 'once' | 'session' | 'always' | 'all';
+export type Choice = 'deny' | 'once' | 'session' | 'always';
 
 export interface Grant {
   connectionId: string;
@@ -39,6 +39,8 @@ const covers = (granted: Level, needed: Level) => granted === 'write' || needed 
  */
 export class AccessControl {
   private session: Grant[] = [];
+  /** Called with every answer to a dialog, for the audit log. */
+  onDecision: (request: AccessRequest, choice: Choice) => void = () => undefined;
   /** One dialog at a time, so concurrent calls see each other's answers. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -69,14 +71,16 @@ export class AccessControl {
 
   /**
    * Whether `level` access to `conn` is allowed, asking the user when no grant covers it.
-   * `allConnections` lists the connections that exist now, for "All current connections".
+   * `allConnections` lists the connections that exist now; grants none of them match are dropped first.
    */
   authorize(conn: SqlToolsConnection, level: Level, sql: string, allConnections: () => Promise<SqlToolsConnection[]>): Promise<boolean> {
     const run = async () => {
       await this.dropStale(await allConnections());
       const access = this.accessOf(conn);
       if (access !== 'none' && covers(access, level)) return true;
-      const choice = await this.prompt({ connection: conn, level, sql });
+      const request = { connection: conn, level, sql };
+      const choice = await this.prompt(request);
+      this.onDecision(request, choice);
       switch (choice) {
         case 'deny':
           return false;
@@ -88,13 +92,6 @@ export class AccessControl {
         case 'always':
           await this.store.set([...this.store.get(), this.grant(conn, level, 'always')]);
           return true;
-        case 'all': {
-          const current = await allConnections();
-          const fresh = current.map((c) => this.grant(c, level, 'always'));
-          const ids = new Set(fresh.map((g) => g.connectionId));
-          await this.store.set([...this.store.get().filter((g) => !ids.has(g.connectionId) || g.level === 'write'), ...fresh]);
-          return true;
-        }
       }
     };
     const result = this.queue.then(run, run);

@@ -2,11 +2,16 @@ import { execFile } from 'node:child_process';
 import * as vscode from 'vscode';
 import type { AccessControl, AccessRequest, Choice, Grant } from './access';
 
-const ANSWERS: { label: string; choice: Choice }[] = [
-  { label: 'Allow Once', choice: 'once' },
-  { label: 'Allow for This Session', choice: 'session' },
-  { label: 'Always Allow', choice: 'always' },
-  { label: 'Allow for All Current Connections', choice: 'all' },
+interface Answer extends vscode.MessageItem {
+  choice: Choice;
+}
+
+/** Deny replaces VS Code's Cancel button: it is also what Esc and closing the dialog do. */
+const ANSWERS: Answer[] = [
+  { title: 'Allow', choice: 'once' },
+  { title: 'Allow for This Session', choice: 'session' },
+  { title: 'Always Allow', choice: 'always' },
+  { title: 'Deny', choice: 'deny', isCloseAffordance: true },
 ];
 
 /** How long a dialog waits for the user before the tool call is denied. */
@@ -47,14 +52,14 @@ export async function askInVsCode(request: AccessRequest): Promise<Choice> {
   notifyOutsideVsCode('SQLTools MCP', `An agent is asking to ${request.level === 'write' ? 'write to' : 'read from'} "${request.connection.name}". Answer in VS Code.`);
   let timedOut = false;
   const answer = vscode.window
-    .showWarningMessage(message, { modal: true, detail }, ...ANSWERS.map((a) => a.label))
-    .then((label) => {
-      if (timedOut && label) {
+    .showWarningMessage<Answer>(message, { modal: true, detail }, ...ANSWERS)
+    .then((picked) => {
+      if (timedOut && picked && picked.choice !== 'deny') {
         void vscode.window.showInformationMessage(
           'That request had already timed out, so nothing was allowed. Ask the agent to try again.',
         );
       }
-      return ANSWERS.find((a) => a.label === label)?.choice ?? 'deny';
+      return picked?.choice ?? 'deny';
     });
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<Choice>((resolve) => {

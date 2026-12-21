@@ -64,6 +64,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   );
   const activity = vscode.window.createOutputChannel('SQLTools MCP: Agent Activity', { log: true });
   context.subscriptions.push(activity);
+  const answerNames = { deny: 'Deny', once: 'Allow', session: 'Allow for This Session', always: 'Always Allow' } as const;
+  access.onDecision = (request, choice) =>
+    activity.info(`ASKED ${request.level} on "${request.connection.name}": user chose ${answerNames[choice]}`);
   const backend: ToolBackend = {
     listConnections: async () => {
       const connections = await sqltools.listConnections();

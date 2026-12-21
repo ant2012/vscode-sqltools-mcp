@@ -23,7 +23,16 @@ describe('AccessControl', () => {
     expect(t.access.accessOf(dev)).toBe('none');
   });
 
-  it('Allow Once allows only that call', async () => {
+  it('reports every answer for the audit log', async () => {
+    const t = setup('session');
+    const decisions: string[] = [];
+    t.access.onDecision = (r, c) => decisions.push(`${r.connection.name} ${r.level} ${c}`);
+    await t.authorize(dev, 'write');
+    await t.authorize(dev, 'read');
+    expect(decisions).toEqual(['Dev write session']);
+  });
+
+  it('Allow allows only that call', async () => {
     const t = setup('once', 'deny');
     expect(await t.authorize(dev, 'read')).toBe(true);
     expect(await t.authorize(dev, 'read')).toBe(false);
@@ -89,16 +98,6 @@ describe('AccessControl', () => {
     const t = setup('always');
     await t.authorize(dev, 'read');
     expect(t.access.accessOf({ ...dev, isConnected: true, isActive: true })).toBe('read');
-  });
-
-  it('All Current Connections covers the connections that exist now, not later ones', async () => {
-    const t = setup('all', 'deny');
-    await t.authorize(dev, 'read');
-    expect(t.access.accessOf(prod)).toBe('read');
-    const added = { name: 'New', driver: 'MySQL', server: 'new', database: 'x' };
-    t.setConnections([dev, prod, added]);
-    expect(t.access.accessOf(added)).toBe('none');
-    expect(await t.authorize(added, 'read')).toBe(false);
   });
 
   it('asks one dialog at a time, so concurrent calls reuse the answer', async () => {

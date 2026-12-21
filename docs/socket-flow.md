@@ -80,7 +80,7 @@ sequenceDiagram
   VS->>VS: look up grant for (connection, read or write,<br/>connection fingerprint)
 
   opt no matching grant
-    VS->>User: VS Code dialog: "Allow agents to write to Local Postgres?<br/>UPDATE ..."<br/>Deny / Allow once / This session / Always / All current connections
+    VS->>User: VS Code dialog: "Allow agents to write to Local Postgres?<br/>UPDATE ..."<br/>Deny / Allow / Allow for This Session / Always Allow
     User-->>VS: This session
     VS->>VS: store grant with the fingerprint
   end
@@ -113,13 +113,12 @@ flowchart TD
   lookup -->|yes| run["run the query"]
   lookup -->|"no grant, or C changed"| ask["VS Code dialog"]
   ask -->|Deny| err["error to the agent"]
-  ask -->|"Allow once"| run
-  ask -->|"This session / Always /<br/>All current connections"| store["store grant(s) with<br/>each connection's fingerprint"] --> run
+  ask -->|Allow| run
+  ask -->|"Allow for This Session /<br/>Always Allow"| store["store the grant with<br/>the connection's fingerprint"] --> run
 ```
 
 - **Two permissions per connection, asked the same way.** Read and write each get the same dialog with the same choices. A write grant also allows reads on that connection.
-- **Choices:** Deny, Allow once, This session (until VS Code closes), Always (stored in workspace storage), and All current connections.
-- **"All current connections"** stores one grant per connection that exists at that moment. It is not a wildcard: a connection added later has no grant, so its first use asks.
+- **Choices:** Deny (also Esc), Allow (this call only), Allow for This Session (until VS Code reloads or closes), Always Allow (stored in workspace storage). Every grant is for one connection, so a connection added later asks on its first use.
 - **A changed connection asks again.** Each grant stores a fingerprint: a salted SHA-256 of the connection's SQLTools settings (every field except runtime state such as `isConnected`). If anything changes (server, database, user, driver options, even the name), the fingerprint no longer matches, the old grant is dropped, and the next use asks again. The same applies to session grants.
 - **Revoking:** *"SQLTools MCP: Manage Agent Access…"* lists grants per connection and removes them.
 - There is no global setting that grants access without asking.
