@@ -13,8 +13,8 @@ export function createMcpServer(backend: ToolBackend, version: string): McpServe
     {
       title: 'List SQLTools connections',
       description:
-        'Lists the database connections configured in SQLTools for this project in VS Code: name, ID, driver, database and server. ' +
-        'Pass a name or ID to run_query.',
+        'Lists the database connections configured in SQLTools for this project in VS Code: name, ID, driver, database, server, ' +
+        'and the access agents have now without asking (none, read or write). Pass a name or ID to run_query.',
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
@@ -23,15 +23,16 @@ export function createMcpServer(backend: ToolBackend, version: string): McpServe
   server.registerTool(
     'run_query',
     {
-      title: 'Run a read-only SQL query',
+      title: 'Run SQL',
       description:
         'Runs SQL on a SQLTools connection with its SQLTools driver and returns columns and rows for each statement ' +
-        '(at most 500 rows each). Only read-only SQL is accepted (SELECT, WITH, SHOW, EXPLAIN, DESCRIBE).',
+        '(at most 500 rows each). The user approves access in a VS Code dialog: read access for SQL that only reads ' +
+        '(SELECT, WITH, SHOW, EXPLAIN, DESCRIBE), write access for anything else. The call waits until the user answers.',
       inputSchema: {
         connection: z.string().describe('Connection name or ID, from list_connections.'),
         sql: z.string().describe('The SQL to run. Several statements may be separated by semicolons.'),
       },
-      annotations: { readOnlyHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
     (args) => runQuery(backend, args),
   );

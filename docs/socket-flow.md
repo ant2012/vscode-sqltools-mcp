@@ -80,7 +80,7 @@ sequenceDiagram
   VS->>VS: look up grant for (connection, read or write,<br/>connection fingerprint)
 
   opt no matching grant
-    VS->>User: VS Code dialog: "Allow agents to write to Local Postgres?<br/>UPDATE ..."<br/>Deny / Allow once / This session / Always / All current connections
+    VS->>User: VS Code dialog: "Allow agents to write to Local Postgres?<br/>UPDATE ..."<br/>Deny / Allow / Allow for This Session /<br/>Always Allow \"Local Postgres\" / Always Allow All
     User-->>VS: This session
     VS->>VS: store grant with the fingerprint
   end
@@ -96,9 +96,9 @@ sequenceDiagram
   Script-->>Agent: (piped)
 ```
 
-- If the user denies, or doesn't answer before the timeout, the tool returns an error and nothing reaches SQLTools.
+- If the user denies, or doesn't answer within 5 minutes, the tool returns an error and nothing reaches SQLTools.
 - See "Permissions" below for how grants are kept and when they reset.
-- When VS Code isn't the focused app, the dialog also raises a system notification, so a user working in a terminal knows to switch.
+- When VS Code isn't the focused app, a system notification (macOS and Linux) tells a user working in a terminal to switch.
 
 ## Permissions
 
@@ -113,13 +113,13 @@ flowchart TD
   lookup -->|yes| run["run the query"]
   lookup -->|"no grant, or C changed"| ask["VS Code dialog"]
   ask -->|Deny| err["error to the agent"]
-  ask -->|"Allow once"| run
-  ask -->|"This session / Always /<br/>All current connections"| store["store grant(s) with<br/>each connection's fingerprint"] --> run
+  ask -->|Allow| run
+  ask -->|"Allow for This Session /<br/>Always Allow / Always Allow All"| store["store grant(s) with<br/>each connection's fingerprint"] --> run
 ```
 
 - **Two permissions per connection, asked the same way.** Read and write each get the same dialog with the same choices. A write grant also allows reads on that connection.
-- **Choices:** Deny, Allow once, This session (until VS Code closes), Always (stored in workspace storage), and All current connections.
-- **"All current connections"** stores one grant per connection that exists at that moment. It is not a wildcard: a connection added later has no grant, so its first use asks.
+- **Choices:** Deny (also Esc), Allow (this call only), Allow for This Session (until VS Code reloads or closes), Always Allow "<connection>" (stored in workspace storage), Always Allow All.
+- **"Always Allow All"** stores an always grant for each connection that exists at that moment. It is not a wildcard: a connection added later has no grant, so its first use asks.
 - **A changed connection asks again.** Each grant stores a fingerprint: a salted SHA-256 of the connection's SQLTools settings (every field except runtime state such as `isConnected`). If anything changes (server, database, user, driver options, even the name), the fingerprint no longer matches, the old grant is dropped, and the next use asks again. The same applies to session grants.
 - **Revoking:** *"SQLTools MCP: Manage Agent Access…"* lists grants per connection and removes them.
 - There is no global setting that grants access without asking.

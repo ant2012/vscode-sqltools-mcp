@@ -68,3 +68,22 @@ describe('resultMessages', () => {
     expect(resultMessages({ messages: ['a', { message: 'b' }] } as never)).toEqual(['a', 'b']);
   });
 });
+
+describe('resolveConnection hook', () => {
+  it('lets the driver fill in the password before connecting, as SQLTools does', async () => {
+    const { api, sendRequest } = fakeApi({ 'connection/ConnectRequest': ({ conn }) => conn });
+    (api as { resourcesMap?: () => Map<string, unknown> }).resourcesMap = () => new Map([['driver/PostgreSQL/extension-id', 'mtxr.pg']]);
+    const resolveConnection = vi.fn(async ({ connInfo }: { connInfo: SqlToolsConnection }) => ({ ...connInfo, password: 'saved' }));
+    const bridge = new SqlToolsBridge(api, async () => undefined, async (id) => (id === 'mtxr.pg' ? { resolveConnection } : undefined));
+    await bridge.connect(pg);
+    expect(resolveConnection).toHaveBeenCalledOnce();
+    expect(sendRequest.mock.calls[0][1]).toMatchObject({ conn: { password: 'saved', isPasswordResolved: true, id: connectionId(pg) } });
+  });
+
+  it('skips the hook for a connection that is already open', async () => {
+    const { api } = fakeApi({});
+    const driverExports = vi.fn();
+    await new SqlToolsBridge(api, async () => undefined, driverExports).connect({ ...pg, isConnected: true });
+    expect(driverExports).not.toHaveBeenCalled();
+  });
+});

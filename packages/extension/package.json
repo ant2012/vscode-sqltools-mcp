@@ -43,6 +43,16 @@
         "command": "sqltoolsMcp.connectAgent",
         "title": "Connect an Agent…",
         "category": "SQLTools MCP"
+      },
+      {
+        "command": "sqltoolsMcp.manageAccess",
+        "title": "Manage Agent Access…",
+        "category": "SQLTools MCP"
+      },
+      {
+        "command": "sqltoolsMcp.showActivity",
+        "title": "Show Agent Activity",
+        "category": "SQLTools MCP"
       }
     ],
     "mcpServerDefinitionProviders": [

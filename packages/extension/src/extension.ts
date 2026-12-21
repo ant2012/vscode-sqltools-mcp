@@ -1,9 +1,13 @@
+import * as crypto from 'node:crypto';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { ENV_HOME, ENV_SOCKET } from '@vscode-sqltools-mcp/mcp';
+import { AccessControl, type Grant } from './access';
+import { askInVsCode, manageAccess } from './dialogs';
 import { Instance } from './instance';
 import { createMcpServer, listen } from './mcp-server';
-import { SQLTOOLS_EXTENSION_ID, SqlToolsBridge, type SqlToolsApi } from './sqltools';
+import { SQLTOOLS_EXTENSION_ID, SqlToolsBridge, connectionId, type SqlToolsApi, type SqlToolsDriverExports } from './sqltools';
+import type { ToolBackend } from './tools';
 
 export interface ExtensionApi {
   sqltools: SqlToolsBridge;
@@ -13,7 +17,12 @@ export interface ExtensionApi {
   shimPath: string;
   /** What Copilot agent mode runs. */
   copilotServer: vscode.McpStdioServerDefinition;
+  /** Agent access grants. Tests replace `access.prompt` to answer the dialog. */
+  access: AccessControl;
 }
+
+const GRANTS_KEY = 'sqltoolsMcp.grants';
+const SALT_KEY = 'sqltoolsMcp.fingerprintSalt';
 
 const NPX_COMMAND = 'claude mcp add sqltools -- npx -y sqltools-mcp@latest';
 
@@ -22,17 +31,59 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   if (!sqltoolsExtension) {
     throw new Error('MCP for SQLTools needs the SQLTools extension (mtxr.sqltools).');
   }
-  const sqltools = new SqlToolsBridge(await sqltoolsExtension.activate(), (conn) =>
-    Promise.resolve(
-      vscode.window.showInputBox({ prompt: `Password for ${conn.name} (SQLTools)`, password: true, ignoreFocusOut: true }),
-    ),
+  const sqltools = new SqlToolsBridge(
+    await sqltoolsExtension.activate(),
+    (conn) =>
+      Promise.resolve(
+        vscode.window.showInputBox({ prompt: `Password for ${conn.name} (SQLTools)`, password: true, ignoreFocusOut: true }),
+      ),
+    async (extensionId) => {
+      const driver = vscode.extensions.getExtension<SqlToolsDriverExports>(extensionId);
+      if (!driver) return undefined;
+      return driver.isActive ? driver.exports : driver.activate();
+    },
   );
   const version = String(context.extension.packageJSON.version ?? '0.0.0');
+
+  // Agent access: "Always" grants and the fingerprint salt live in workspace storage, outside the project folder.
+  let salt = context.workspaceState.get<string>(SALT_KEY);
+  if (!salt) {
+    salt = crypto.randomBytes(16).toString('hex');
+    await context.workspaceState.update(SALT_KEY, salt);
+  }
+  const access = new AccessControl(
+    { get: () => context.workspaceState.get<Grant[]>(GRANTS_KEY, []), set: (g) => context.workspaceState.update(GRANTS_KEY, g) },
+    salt,
+    askInVsCode,
+  );
+  // A changed or removed SQLTools connection loses its grants right away.
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration(async (e) => {
+      if (e.affectsConfiguration('sqltools.connections')) await access.dropStale(await sqltools.listConnections());
+    }),
+  );
+  const activity = vscode.window.createOutputChannel('SQLTools MCP: Agent Activity', { log: true });
+  context.subscriptions.push(activity);
+  const answerNames = { deny: 'Deny', once: 'Allow', session: 'Allow for This Session', always: 'Always Allow', 'always-all': 'Always Allow All' } as const;
+  access.onDecision = (request, choice) =>
+    activity.info(`ASKED ${request.level} on "${request.connection.name}": user chose ${answerNames[choice]}`);
+  const backend: ToolBackend = {
+    listConnections: async () => {
+      const connections = await sqltools.listConnections();
+      await access.dropStale(connections);
+      return connections;
+    },
+    findConnection: (nameOrId) => sqltools.findConnection(nameOrId),
+    query: (conn, sql) => sqltools.query(conn, sql),
+    accessOf: (conn) => access.accessOf(conn),
+    authorize: (conn, level, sql) => access.authorize(conn, level, sql, () => sqltools.listConnections()),
+    audit: (line) => activity.info(line),
+  };
   const shimPath = path.join(context.extensionPath, 'dist', 'shim.js');
 
   // The MCP server for this window, on a local socket, and the file that lets the pipe script find it.
   const instance = new Instance();
-  const server = await listen(instance.socketPath, () => createMcpServer(sqltools, version));
+  const server = await listen(instance.socketPath, () => createMcpServer(backend, version));
   const writeInstance = () => instance.write((vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath));
   writeInstance();
   context.subscriptions.push(
@@ -62,9 +113,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       );
     }),
     vscode.commands.registerCommand('sqltoolsMcp.connectAgent', () => connectAgent(shimPath)),
+    vscode.commands.registerCommand('sqltoolsMcp.manageAccess', () =>
+      manageAccess(access, async () => new Map((await sqltools.listConnections()).map((c) => [connectionId(c), access.fingerprint(c)]))),
+    ),
+    vscode.commands.registerCommand('sqltoolsMcp.showActivity', () => activity.show()),
   );
 
-  return { sqltools, socketPath: instance.socketPath, shimPath, copilotServer };
+  return { sqltools, socketPath: instance.socketPath, shimPath, copilotServer, access };
 }
 
 async function connectAgent(shimPath: string): Promise<void> {

@@ -106,20 +106,21 @@ There is no HTTP server and no TCP port. The extension runs the MCP server on a 
 
 - **Every caller is untrusted.** An agent that can run shell commands could connect to the socket directly and skip the script, and the socket folder's permissions don't stop it, because the agent runs as the same user. So the extension checks every call itself, and only a dialog in VS Code, which the agent can't see or answer, grants access. MCP elicitation is not used.
 - **Two permissions per connection: read and write.** `run_query` checks the SQL with `isReadOnlySql` (packages/mcp): anything it can't prove read-only needs write. Both are asked the same way, with the statement shown: *"Allow agents to write to Local Postgres? `UPDATE …`"*. A write grant also allows reads on that connection.
-- **Choices:** Deny, Allow once, This session (until VS Code closes), Always (stored in workspace storage), and All current connections.
-- **"All current connections"** stores one grant per connection that exists at that moment. It is not a wildcard: a connection added later has no grant, so its first use asks.
-- **A changed connection asks again.** Each grant stores the connection's fingerprint: a salted SHA-256 of its SQLTools settings, every field except runtime state such as `isConnected`. If anything changes (server, database, user, driver options, even the name), the fingerprint no longer matches, the grant is dropped, and the next use asks again. Session grants work the same way.
+- **Choices:** *Deny* (also Esc or closing the dialog), *Allow* (this call only), *Allow for This Session* (until VS Code reloads or closes), *Always Allow "<connection>"* (stored in VS Code's workspace storage for this project), and *Always Allow All*.
+- **"Always Allow All"** stores an always grant for each connection the project has at that moment. It is not a wildcard: a connection added later has no grant, so its first use asks.
+- **A changed connection asks again.** Each grant stores the connection's fingerprint: a salted SHA-256 of its SQLTools settings, every field except runtime state such as `isConnected`. If anything changes (server, database, user, driver options, even the name), the fingerprint no longer matches, the grant is dropped, and the next use asks again. Grants are dropped as soon as SQLTools' connection settings change, and whenever the connections are listed or a query asks for access, so undoing a change doesn't bring an old grant back. Session grants work the same way. The salt is random per project and kept in workspace storage.
 - **No global bypass.** There is no setting that grants access without asking.
 - **What the read-only check is.** It works on the SQL text: it strips comments, strings and quoted identifiers, then requires every statement to start with a read keyword (`SELECT`, `WITH`, `SHOW`, `EXPLAIN`, …) and to contain no write keyword (`INSERT`, `INTO`, `SET`, `CALL`, …, and `FOR UPDATE`). It errs toward "write". It can't see side effects inside functions (`SELECT nextval(…)`), and SQLTools drivers have no read-only mode to fall back on, so the extension tells users to give agents a database user with only the rights they need.
-- **Revoking:** *"SQLTools MCP: Manage Agent Access…"* lists grants per connection and removes them.
-- **Getting the user's attention.** When VS Code isn't the focused app, the dialog also raises a system notification. An unanswered dialog times out and the tool returns an error.
-- **Limits:** maximum rows returned (default 500), maximum result size, and a timeout. Results are truncated with a notice.
-- **Audit:** every agent query is written to an "SQLTools MCP: Agent Activity" output channel.
+- **One dialog at a time.** Concurrent calls wait for the dialog that is open, so one answer covers them when it grants access for the session or longer.
+- **Revoking:** *"SQLTools MCP: Manage Agent Access…"* lists grants per connection and removes the ones picked.
+- **Getting the user's attention.** When VS Code isn't the focused app, the extension also shows a system notification (`osascript` on macOS, `notify-send` on Linux; none on Windows). A dialog left unanswered for 5 minutes denies the call; answering it later grants nothing, and says so.
+- **Limits:** at most 500 rows per statement and 1,000,000 characters of JSON per result; rows beyond that are cut, with a notice. A query that SQLTools hasn't answered in 60 seconds returns an error; SQLTools can't cancel it, so it may still finish.
+- **Audit:** every agent query, its access level, the user's answer to each dialog and the outcome are written to the "SQLTools MCP: Agent Activity" output channel (*"SQLTools MCP: Show Agent Activity"*).
 
 ## 7. Milestones
 
 1. **M0, skeleton (done):** monorepo, build, lint and tests in CI; the SQLTools bridge (list connections, connect, query); the read-only SQL check; extension tests in VS Code with SQLTools and its MySQL driver installed, running real queries against a test MySQL.
-2. **M1, MCP server (done):** MCP server on the local socket, `list_connections` and `run_query`, the stdio pipe script, Copilot registration and the *Connect an Agent* command. Until M2, `run_query` accepts only SQL that `isReadOnlySql` passes, and reads need no grant.
-3. **M2, access control:** read and write grants with VS Code dialogs, connection fingerprints, *Manage Agent Access*, limits and the audit channel.
+2. **M1, MCP server (done):** MCP server on the local socket, `list_connections` and `run_query`, the stdio pipe script, Copilot registration and the *Connect an Agent* command.
+3. **M2, access control (done):** read and write grants with VS Code dialogs, connection fingerprints, *Manage Agent Access*, limits and the audit channel.
 4. **M3, schema tools:** `list_tables`, `describe_table`, `sample_rows` for the drivers SQLTools ships (PostgreSQL, MySQL, MSSQL, SQLite).
 5. **Public release:** make the repo public, publish to the Marketplace, Open VSX and npm.
