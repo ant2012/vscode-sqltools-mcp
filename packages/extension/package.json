@@ -2,14 +2,23 @@
   "name": "vscode-sqltools-mcp",
   "displayName": "MCP for SQLTools",
   "description": "Gives Claude Code, Copilot and other AI agents controlled access to your SQLTools connections through an MCP server.",
-  "version": "0.0.0",
+  "version": "0.2.0",
   "publisher": "ant2012",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#1F4E5F",
+    "theme": "dark"
+  },
   "private": true,
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/ant2012/vscode-sqltools-mcp.git",
     "directory": "packages/extension"
+  },
+  "homepage": "https://github.com/ant2012/vscode-sqltools-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/ant2012/vscode-sqltools-mcp/issues"
   },
   "engines": {
     "vscode": "^1.150.0"

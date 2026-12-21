@@ -1,0 +1,78 @@
+name: Release
+
+# Runs when a version tag (v0.2.0) is pushed. See docs/releasing.md.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # the GitHub Release
+  id-token: write # Marketplace and Open VSX trusted publishing, npm provenance
+
+concurrency: release
+
+jobs:
+  release:
+    name: Test and publish
+    runs-on: ubuntu-latest
+    env:
+      DB_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - name: Check the tag matches both package versions
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for p in packages/extension/package.json packages/mcp-shim/package.json; do
+            v=$(node -p "require('./$p').version")
+            if [ "$v" != "$version" ]; then echo "::error::$p is $v, tag is $GITHUB_REF_NAME"; exit 1; fi
+          done
+          minor=$(echo "$version" | cut -d. -f2)
+          # Odd minor versions are pre-releases (docs/releasing.md).
+          if [ $((minor % 2)) -eq 1 ]; then pre=true; else pre=false; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "pre=$pre" >> "$GITHUB_OUTPUT"
+
+      - name: Start test MySQL and PostgreSQL
+        run: npm run db:up
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Extension tests in VS Code
+        run: xvfb-run -a npm run test:extension
+
+      - name: Package .vsix
+        run: npm run package -- ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
+
+      - name: Publish to the VS Code Marketplace
+        # Trusted publishing: the Marketplace accepts this workflow's GitHub OIDC token (no PAT).
+        run: npx vsce publish --oidc --packagePath dist/vscode-sqltools-mcp-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
+
+      - name: Publish to Open VSX
+        # Uses OVSX_PAT while that secret exists. Open VSX trusted publishing needs an extension that
+        # is already published and a verified namespace; once it is set up, delete the secret and
+        # ovsx switches to the workflow's OIDC token by itself.
+        run: npx ovsx publish dist/vscode-sqltools-mcp-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+
+      - name: Publish sqltools-mcp to npm
+        run: npm publish -w sqltools-mcp --access public --provenance ${{ steps.version.outputs.pre == 'true' && '--tag next' || '' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: GitHub Release
+        run: |
+          # The changelog section for this version, without its heading.
+          awk -v v="## ${{ steps.version.outputs.version }}" '$0 == v {on=1; next} /^## / {on=0} on' packages/extension/CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/*.vsix --title "$GITHUB_REF_NAME" --notes-file notes.md ${{ steps.version.outputs.pre == 'true' && '--prerelease' || '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}

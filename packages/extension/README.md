@@ -1,5 +1,86 @@
 # MCP for SQLTools
 
-A VS Code extension that gives Claude Code, Copilot agent mode and other AI agents controlled access to the connections you already have in [SQLTools](https://marketplace.visualstudio.com/items?itemName=mtxr.sqltools), through an MCP server.
+Lets AI agents (GitHub Copilot agent mode, Claude Code and any other MCP client) use the database connections you already have in [SQLTools](https://marketplace.visualstudio.com/items?itemName=mtxr.sqltools), and asks you in VS Code before they read or change anything.
 
-Status: early development. See the [design](https://github.com/ant2012/vscode-sqltools-mcp/blob/main/docs/design.md).
+- **Your connections, your drivers.** Queries go through SQLTools and the driver you already use, so every database SQLTools supports works. Agents never see passwords.
+- **You approve access.** The first time an agent wants to read from or write to a connection, VS Code asks you. You decide whether that's for one query, for this session, or always.
+- **Nothing leaves your machine** apart from the results you allow the agent to see. There is no HTTP server and no open port: the extension talks to agents over a local socket that only your user can reach.
+
+This is a community extension. It is not made by or affiliated with the SQLTools project.
+
+## Requirements
+
+- VS Code 1.150 or later
+- [SQLTools](https://marketplace.visualstudio.com/items?itemName=mtxr.sqltools) and the SQLTools driver for your database, with at least one connection set up
+- For agents outside VS Code (Claude Code and others): Node.js 22 or later, for `npx`
+
+## Connect an agent
+
+**Copilot agent mode** is connected automatically. Open the Chat view in agent mode and the *SQLTools* tools are there.
+
+**Claude Code:** in your project's folder, run
+
+```bash
+claude mcp add sqltools -- npx -y sqltools-mcp@latest
+```
+
+**Other agents:** add a stdio MCP server that runs `npx -y sqltools-mcp@latest`, for example:
+
+```json
+{
+  "mcpServers": {
+    "sqltools": { "command": "npx", "args": ["-y", "sqltools-mcp@latest"] }
+  }
+}
+```
+
+Start the agent in a folder that is open in VS Code. The `sqltools-mcp` script finds the VS Code window that has that folder open and connects to it. VS Code must be running. *SQLTools MCP: Connect an Agent…* copies these settings for you.
+
+## Tools
+
+| Tool | What it does | Access |
+|---|---|---|
+| `list_connections` | Lists the SQLTools connections in this project, and the access agents have to each one | none |
+| `list_tables` | Lists the tables and views of a connection | read |
+| `describe_table` | Lists a table's columns: type, nullability, default, primary and foreign keys | read |
+| `sample_rows` | Returns the first rows of a table (10 by default, at most 500) and its row count | read |
+| `run_query` | Runs SQL and returns the rows of each statement (at most 500 each) | read, or write for anything that may change data |
+
+`run_query` works with any SQLTools driver. The schema tools read what the SQLTools explorer shows, and are tested with the MySQL and PostgreSQL drivers.
+
+## Access control
+
+Access is granted per connection, separately for **read** and **write**. A write grant also allows reads. When an agent needs access it doesn't have yet, VS Code shows a dialog with the connection and the SQL (or what the tool does), and these choices:
+
+- **Allow:** this call only
+- **Allow for This Session:** until VS Code reloads or closes
+- **Always Allow "*connection*":** remembered for this project
+- **Always Allow All:** remembered for every connection the project has now. Connections added later ask again.
+- **Deny** (also Esc)
+
+Things to know:
+
+- **A changed connection asks again.** Each grant is tied to the connection's settings. If you change the server, database, user or anything else, the grant no longer applies.
+- **Grants stay out of your repository.** "Always" grants are kept in VS Code's storage for this project, not in the project folder.
+- **Agents can't approve themselves.** The dialog is in VS Code, where the agent can't see or click it. There is no setting that skips it.
+- **The read/write check reads the SQL text.** Anything it can't prove read-only needs write access. It can't see what functions do inside a database (for example `SELECT nextval(…)`). So give agents a database user with only the rights they need.
+- **Not at the screen?** If VS Code isn't the focused app, a system notification tells you it is asking (macOS and Linux). An unanswered dialog denies the call after 5 minutes.
+- **Revoke access** with *SQLTools MCP: Manage Agent Access…*.
+
+## Commands
+
+| Command | |
+|---|---|
+| *SQLTools MCP: Connect an Agent…* | Copies the setup for Claude Code or other agents |
+| *SQLTools MCP: Manage Agent Access…* | Lists the grants and removes the ones you pick |
+| *SQLTools MCP: Show Agent Activity* | Opens the log of every agent call, your answers and the outcome |
+| *SQLTools MCP: List Connections Available to Agents* | Shows the SQLTools connections in this window |
+
+## Limits
+
+- At most 500 rows per statement and about 1 MB of results per call. Longer results are cut, with a note.
+- A query that SQLTools hasn't answered in 60 seconds returns an error. SQLTools can't cancel it, so it may still finish.
+
+## Feedback
+
+Report problems and ideas on [GitHub](https://github.com/ant2012/vscode-sqltools-mcp/issues). How it works inside: [design](https://github.com/ant2012/vscode-sqltools-mcp/blob/main/docs/design.md).
