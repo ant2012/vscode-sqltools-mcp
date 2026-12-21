@@ -100,6 +100,17 @@ describe('AccessControl', () => {
     expect(t.access.accessOf({ ...dev, isConnected: true, isActive: true })).toBe('read');
   });
 
+  it('Always Allow All grants the connections that exist now, not later ones', async () => {
+    const t = setup('always-all', 'deny');
+    await t.authorize(dev, 'write');
+    expect(t.access.accessOf(prod)).toBe('write');
+    expect(t.restart().accessOf(prod)).toBe('write');
+    const added = { name: 'New', driver: 'MySQL', server: 'new', database: 'x' };
+    t.setConnections([dev, prod, added]);
+    expect(t.access.accessOf(added)).toBe('none');
+    expect(await t.authorize(added, 'read')).toBe(false);
+  });
+
   it('asks one dialog at a time, so concurrent calls reuse the answer', async () => {
     const t = setup('session');
     const [a, b] = await Promise.all([t.authorize(dev, 'read'), t.authorize(dev, 'read')]);

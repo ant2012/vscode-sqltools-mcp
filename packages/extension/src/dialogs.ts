@@ -6,13 +6,16 @@ interface Answer extends vscode.MessageItem {
   choice: Choice;
 }
 
-/** Deny replaces VS Code's Cancel button: it is also what Esc and closing the dialog do. */
-const ANSWERS: Answer[] = [
-  { title: 'Allow', choice: 'once' },
-  { title: 'Allow for This Session', choice: 'session' },
-  { title: 'Always Allow', choice: 'always' },
-  { title: 'Deny', choice: 'deny', isCloseAffordance: true },
-];
+/** The buttons, in order. Deny replaces VS Code's Cancel button: it is also what Esc and closing the dialog do. */
+function answers(request: AccessRequest): Answer[] {
+  return [
+    { title: 'Allow', choice: 'once' },
+    { title: 'Allow for This Session', choice: 'session' },
+    { title: `Always Allow "${request.connection.name}"`, choice: 'always' },
+    { title: 'Always Allow All', choice: 'always-all' },
+    { title: 'Deny', choice: 'deny', isCloseAffordance: true },
+  ];
+}
 
 /** How long a dialog waits for the user before the tool call is denied. */
 export const DIALOG_TIMEOUT_MS = 5 * 60_000;
@@ -39,7 +42,9 @@ function describe(request: AccessRequest): { message: string; detail: string } {
     detail:
       (request.level === 'write'
         ? 'This SQL may change data or settings. Write access also allows reads.\n\n'
-        : 'This SQL only reads data.\n\n') + sql,
+        : 'This SQL only reads data.\n\n') +
+      sql +
+      `\n\n"Always Allow All" gives ${request.level} access to every connection this project has now. Connections added later, or changed, will ask again.`,
   };
 }
 
@@ -52,7 +57,7 @@ export async function askInVsCode(request: AccessRequest): Promise<Choice> {
   notifyOutsideVsCode('SQLTools MCP', `An agent is asking to ${request.level === 'write' ? 'write to' : 'read from'} "${request.connection.name}". Answer in VS Code.`);
   let timedOut = false;
   const answer = vscode.window
-    .showWarningMessage<Answer>(message, { modal: true, detail }, ...ANSWERS)
+    .showWarningMessage<Answer>(message, { modal: true, detail }, ...answers(request))
     .then((picked) => {
       if (timedOut && picked && picked.choice !== 'deny') {
         void vscode.window.showInformationMessage(

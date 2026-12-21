@@ -5,7 +5,7 @@ export type Level = 'read' | 'write';
 export type Access = 'none' | Level;
 
 /** The user's answer to an access dialog. */
-export type Choice = 'deny' | 'once' | 'session' | 'always';
+export type Choice = 'deny' | 'once' | 'session' | 'always' | 'always-all';
 
 export interface Grant {
   connectionId: string;
@@ -71,7 +71,8 @@ export class AccessControl {
 
   /**
    * Whether `level` access to `conn` is allowed, asking the user when no grant covers it.
-   * `allConnections` lists the connections that exist now; grants none of them match are dropped first.
+   * `allConnections` lists the connections that exist now: grants none of them match are dropped
+   * first, and "Always Allow All" grants each of them.
    */
   authorize(conn: SqlToolsConnection, level: Level, sql: string, allConnections: () => Promise<SqlToolsConnection[]>): Promise<boolean> {
     const run = async () => {
@@ -91,6 +92,10 @@ export class AccessControl {
           return true;
         case 'always':
           await this.store.set([...this.store.get(), this.grant(conn, level, 'always')]);
+          return true;
+        case 'always-all':
+          // One grant per connection that exists now; a connection added later asks on first use.
+          await this.store.set([...this.store.get(), ...(await allConnections()).map((c) => this.grant(c, level, 'always'))]);
           return true;
       }
     };
