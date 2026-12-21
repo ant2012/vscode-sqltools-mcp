@@ -29,7 +29,6 @@ suite('MCP for SQLTools extension', () => {
     assert.deepStrictEqual(
       connections.map((c) => [c.name, c.driver]).sort(),
       [
-        ['Dev MySQL', 'MySQL'],
         ['Dev PostgreSQL', 'PostgreSQL'],
         ['Fixture SQLite', 'SQLite'],
       ],
@@ -37,27 +36,27 @@ suite('MCP for SQLTools extension', () => {
   });
 });
 
-suite('Queries through SQLTools (needs the dev MySQL; DB_TESTS=1)', () => {
+suite('Queries through SQLTools (needs the dev database; DB_TESTS=1)', () => {
   let api: ExtensionApi;
 
   suiteSetup(async function () {
     if (!process.env.DB_TESTS) {
       this.skip();
     }
-    const driver = vscode.extensions.getExtension('mtxr.sqltools-driver-mysql');
-    assert.ok(driver, 'the SQLTools MySQL driver is installed');
+    const driver = vscode.extensions.getExtension('mtxr.sqltools-driver-pg');
+    assert.ok(driver, 'the SQLTools PostgreSQL driver is installed');
     await driver.activate();
     api = await vscode.extensions.getExtension<ExtensionApi>('ant2012.vscode-sqltools-mcp')!.activate();
   });
 
-  async function devMySql() {
-    const conn = await api.sqltools.findConnection('Dev MySQL');
-    assert.ok(conn, 'Dev MySQL connection is listed');
+  async function devDb() {
+    const conn = await api.sqltools.findConnection('Dev PostgreSQL');
+    assert.ok(conn, 'Dev PostgreSQL connection is listed');
     return conn;
   }
 
   test('runs a query and returns rows', async () => {
-    const [result] = await api.sqltools.query(await devMySql(), 'SELECT COUNT(*) AS n FROM customers');
+    const [result] = await api.sqltools.query(await devDb(), 'SELECT COUNT(*) AS n FROM customers');
     assert.ok(!result.error, `no error: ${JSON.stringify(result.messages)}`);
     assert.deepStrictEqual(result.cols, ['n']);
     assert.strictEqual(Number(result.results[0].n), 5);
@@ -65,7 +64,7 @@ suite('Queries through SQLTools (needs the dev MySQL; DB_TESTS=1)', () => {
 
   test('returns one result per statement', async () => {
     const results = await api.sqltools.query(
-      await devMySql(),
+      await devDb(),
       'SELECT name FROM customers ORDER BY id LIMIT 2; SELECT COUNT(*) AS n FROM orders',
     );
     assert.strictEqual(results.length, 2);
@@ -74,7 +73,7 @@ suite('Queries through SQLTools (needs the dev MySQL; DB_TESTS=1)', () => {
   });
 
   test('reports SQL errors as an error result', async () => {
-    const [result] = await api.sqltools.query(await devMySql(), 'SELECT * FROM no_such_table');
+    const [result] = await api.sqltools.query(await devDb(), 'SELECT * FROM no_such_table');
     assert.strictEqual(result.error, true);
     assert.ok(
       JSON.stringify(result.messages).includes('no_such_table'),
@@ -83,51 +82,47 @@ suite('Queries through SQLTools (needs the dev MySQL; DB_TESTS=1)', () => {
   });
 });
 
-suite('Schema through SQLTools (needs the dev MySQL and PostgreSQL; DB_TESTS=1)', () => {
+suite('Schema through SQLTools (needs the dev database; DB_TESTS=1)', () => {
   let api: ExtensionApi;
 
   suiteSetup(async function () {
     if (!process.env.DB_TESTS) {
       this.skip();
     }
-    for (const id of ['mtxr.sqltools-driver-mysql', 'mtxr.sqltools-driver-pg']) {
-      await vscode.extensions.getExtension(id)!.activate();
-    }
+    await vscode.extensions.getExtension('mtxr.sqltools-driver-pg')!.activate();
     api = await vscode.extensions.getExtension<ExtensionApi>('ant2012.vscode-sqltools-mcp')!.activate();
   });
 
-  // The same shop data in both: four tables and a view. MySQL has no schemas, so its schema is the database.
-  for (const [name, schema] of [['Dev MySQL', 'shop'], ['Dev PostgreSQL', 'public']]) {
-    test(`${name}: lists tables, describes one and shows its records`, async () => {
-      const conn = (await api.sqltools.findConnection(name))!;
-      const { tables, truncated } = await api.sqltools.listTables(conn);
-      assert.ok(!truncated);
-      const shop = tables.filter((t) => t.schema === schema);
-      assert.deepStrictEqual(
-        shop.map((t) => [t.label, t.type]).sort(),
-        [
-          ['customer_revenue', 'connection.view'],
-          ['customers', 'connection.table'],
-          ['order_items', 'connection.table'],
-          ['orders', 'connection.table'],
-          ['products', 'connection.table'],
-        ],
-      );
-      const orderItems = shop.find((t) => t.label === 'order_items')!;
-      const columns = await api.sqltools.columns(conn, orderItems);
-      assert.deepStrictEqual(columns.map((c) => c.label), ['order_id', 'product_id', 'quantity', 'unit_price']);
-      assert.deepStrictEqual(columns.map((c) => !!c.isPk), [true, true, false, false]);
-      assert.deepStrictEqual(columns.map((c) => !!c.isFk), [true, true, false, false]);
-      const view = await api.sqltools.columns(conn, shop.find((t) => t.label === 'customer_revenue')!);
-      assert.deepStrictEqual(view.map((c) => c.label), ['id', 'name', 'country', 'orders', 'revenue']);
-      const [names] = await api.sqltools.query(conn, 'SELECT name FROM customers WHERE id = 5');
-      assert.strictEqual(names.results[0].name, 'Elena García', 'the seed is loaded as UTF-8');
-      const [records] = await api.sqltools.showRecords(conn, shop.find((t) => t.label === 'orders')!, 3);
-      assert.ok(!records.error, JSON.stringify(records.messages));
-      assert.strictEqual(records.results.length, 3);
-      assert.strictEqual(Number(records.total), 200);
-    });
-  }
+  // The shop data: four tables and a view.
+  test('lists tables, describes one and shows its records', async () => {
+    const conn = (await api.sqltools.findConnection('Dev PostgreSQL'))!;
+    const { tables, truncated } = await api.sqltools.listTables(conn);
+    assert.ok(!truncated);
+    const shop = tables.filter((t) => t.schema === 'public');
+    assert.deepStrictEqual(
+      shop.map((t) => [t.label, t.type]).sort(),
+      [
+        ['customer_revenue', 'connection.view'],
+        ['customers', 'connection.table'],
+        ['order_items', 'connection.table'],
+        ['orders', 'connection.table'],
+        ['products', 'connection.table'],
+      ],
+    );
+    const orderItems = shop.find((t) => t.label === 'order_items')!;
+    const columns = await api.sqltools.columns(conn, orderItems);
+    assert.deepStrictEqual(columns.map((c) => c.label), ['order_id', 'product_id', 'quantity', 'unit_price']);
+    assert.deepStrictEqual(columns.map((c) => !!c.isPk), [true, true, false, false]);
+    assert.deepStrictEqual(columns.map((c) => !!c.isFk), [true, true, false, false]);
+    const view = await api.sqltools.columns(conn, shop.find((t) => t.label === 'customer_revenue')!);
+    assert.deepStrictEqual(view.map((c) => c.label), ['id', 'name', 'country', 'orders', 'revenue']);
+    const [names] = await api.sqltools.query(conn, 'SELECT name FROM customers WHERE id = 5');
+    assert.strictEqual(names.results[0].name, 'Elena García', 'the seed is loaded as UTF-8');
+    const [records] = await api.sqltools.showRecords(conn, shop.find((t) => t.label === 'orders')!, 3);
+    assert.ok(!records.error, JSON.stringify(records.messages));
+    assert.strictEqual(records.results.length, 3);
+    assert.strictEqual(Number(records.total), 200);
+  });
 });
 
 suite('MCP over the socket, through the pipe script', () => {
@@ -195,7 +190,7 @@ suite('MCP over the socket, through the pipe script', () => {
     assert.ok(!isError, text);
     assert.deepStrictEqual(
       (JSON.parse(text) as { name: string }[]).map((c) => c.name).sort(),
-      ['Dev MySQL', 'Dev PostgreSQL', 'Fixture SQLite'],
+      ['Dev PostgreSQL', 'Fixture SQLite'],
     );
   });
 
@@ -221,7 +216,7 @@ suite('MCP over the socket, through the pipe script', () => {
   test('run_query asks for write access for SQL that may write', async () => {
     await api.access.revoke();
     const asked = answer('deny');
-    const { isError } = await call('run_query', { connection: 'Dev MySQL', sql: 'DELETE FROM customers' });
+    const { isError } = await call('run_query', { connection: 'Dev PostgreSQL', sql: 'DELETE FROM customers' });
     assert.ok(isError);
     assert.deepStrictEqual(asked.map((a) => a.level), ['write']);
   });
@@ -234,29 +229,29 @@ suite('MCP over the socket, through the pipe script', () => {
     const connections = JSON.parse((await call('list_connections')).text) as { name: string; access: string }[];
     assert.deepStrictEqual(
       Object.fromEntries(connections.map((c) => [c.name, c.access])),
-      { 'Dev MySQL': 'none', 'Dev PostgreSQL': 'none', 'Fixture SQLite': 'read' },
+      { 'Dev PostgreSQL': 'none', 'Fixture SQLite': 'read' },
     );
     await api.access.revoke();
   });
 
-  test('run_query returns rows after the user allows reads (needs the dev MySQL; DB_TESTS=1)', async function () {
+  test('run_query returns rows after the user allows reads (needs the dev database; DB_TESTS=1)', async function () {
     if (!process.env.DB_TESTS) {
       this.skip();
     }
     await api.access.revoke();
-    await vscode.extensions.getExtension('mtxr.sqltools-driver-mysql')!.activate();
+    await vscode.extensions.getExtension('mtxr.sqltools-driver-pg')!.activate();
     const asked = answer('session');
-    const { text, isError } = await call('run_query', { connection: 'Dev MySQL', sql: 'SELECT COUNT(*) AS n FROM customers' });
+    const { text, isError } = await call('run_query', { connection: 'Dev PostgreSQL', sql: 'SELECT COUNT(*) AS n FROM customers' });
     assert.ok(!isError, text);
     const [statement] = JSON.parse(text) as { columns: string[]; rows: { n: unknown }[] }[];
     assert.deepStrictEqual(statement.columns, ['n']);
     assert.strictEqual(Number(statement.rows[0].n), 5);
     // The session grant covers the next read without asking.
-    await call('run_query', { connection: 'Dev MySQL', sql: 'SELECT 1' });
+    await call('run_query', { connection: 'Dev PostgreSQL', sql: 'SELECT 1' });
     assert.strictEqual(asked.length, 1);
   });
 
-  test('schema tools ask for read once and return tables, columns and rows (needs the dev PostgreSQL; DB_TESTS=1)', async function () {
+  test('schema tools ask for read once and return tables, columns and rows (needs the dev database; DB_TESTS=1)', async function () {
     if (!process.env.DB_TESTS) {
       this.skip();
     }
@@ -282,13 +277,13 @@ suite('MCP over the socket, through the pipe script', () => {
     await api.access.revoke();
   });
 
-  test('run_query runs a write once the user allows it (needs the dev MySQL; DB_TESTS=1)', async function () {
+  test('run_query runs a write once the user allows it (needs the dev database; DB_TESTS=1)', async function () {
     if (!process.env.DB_TESTS) {
       this.skip();
     }
     await api.access.revoke();
     const asked = answer('once');
-    const { text, isError } = await call('run_query', { connection: 'Dev MySQL', sql: 'UPDATE customers SET name = name WHERE id = 1' });
+    const { text, isError } = await call('run_query', { connection: 'Dev PostgreSQL', sql: 'UPDATE customers SET name = name WHERE id = 1' });
     assert.ok(!isError, text);
     assert.deepStrictEqual(asked.map((a) => a.level), ['write']);
     await api.access.revoke();

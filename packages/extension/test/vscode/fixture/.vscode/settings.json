@@ -6,15 +6,6 @@
       "database": "fixture.db"
     },
     {
-      "name": "Dev MySQL",
-      "driver": "MySQL",
-      "server": "127.0.0.1",
-      "port": 53306,
-      "database": "shop",
-      "username": "dev",
-      "password": "dev"
-    },
-    {
       "name": "Dev PostgreSQL",
       "driver": "PostgreSQL",
       "server": "127.0.0.1",

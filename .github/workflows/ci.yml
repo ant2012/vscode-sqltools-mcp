@@ -33,7 +33,7 @@ jobs:
       - run: npm test
 
   extension:
-    name: VS Code with SQLTools, MySQL and PostgreSQL
+    name: VS Code with SQLTools and a test database
     runs-on: ubuntu-latest
     env:
       DB_TESTS: "1"
@@ -43,7 +43,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Start test MySQL and PostgreSQL
+      - name: Start the test database
         run: npm run db:up
       - run: npm ci
       - run: npm run build

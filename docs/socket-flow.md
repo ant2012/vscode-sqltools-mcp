@@ -80,7 +80,7 @@ sequenceDiagram
   VS->>VS: look up grant for (connection, read or write,<br/>connection fingerprint)
 
   opt no matching grant
-    VS->>User: VS Code dialog: "Allow agents to write to Local Postgres?<br/>UPDATE ..."<br/>Deny / Allow / Allow for This Session /<br/>Always Allow \"Local Postgres\" / Always Allow All
+    VS->>User: VS Code dialog: "Allow agents to write to Local DB?<br/>UPDATE ..."<br/>Deny / Allow / Allow for This Session /<br/>Always Allow \"Local DB\" / Always Allow All
     User-->>VS: This session
     VS->>VS: store grant with the fingerprint
   end

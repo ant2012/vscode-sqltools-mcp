@@ -12,7 +12,7 @@ Install it from the [VS Code Marketplace](https://marketplace.visualstudio.com/i
 | `packages/mcp` | Shared code: tool names, pipe protocol, read-only SQL check |
 | `packages/mcp-shim` | stdio pipe script, published to npm as `sqltools-mcp` (bundled into `bin/`) |
 | `scripts/bundle.mjs` | esbuild bundles: the extension, and the pipe script for the extension and for npm |
-| `dev/` | Test MySQL and PostgreSQL in Docker |
+| `dev/` | Test database in Docker |
 
 ## Development
 
@@ -24,7 +24,7 @@ npm run build             # compile all packages and bundle the extension
 npm run lint
 npm test                  # unit tests
 npm run test:extension    # extension tests in a real VS Code with SQLTools installed
-npm run db:up             # start the test MySQL and PostgreSQL (Docker)
+npm run db:up             # start the test database (Docker)
 DB_TESTS=1 npm run test:extension   # also run queries through SQLTools against it
 npm run package           # build a .vsix into dist/
 ```

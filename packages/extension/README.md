@@ -46,7 +46,7 @@ Start the agent in a folder that is open in VS Code. The `sqltools-mcp` script f
 | `sample_rows` | Returns the first rows of a table (10 by default, at most 500) and its row count | read |
 | `run_query` | Runs SQL and returns the rows of each statement (at most 500 each) | read, or write for anything that may change data |
 
-`run_query` works with any SQLTools driver. The schema tools read what the SQLTools explorer shows, and are tested with the MySQL and PostgreSQL drivers.
+The tools work with any SQLTools driver. The schema tools read what the SQLTools explorer shows for the connection.
 
 ## Access control
 
