@@ -268,8 +268,9 @@ suite('MCP over the socket, through the pipe script', () => {
     assert.ok((JSON.parse(tables.text) as { tables: { qualifiedName: string }[] }).tables.some((t) => t.qualifiedName === 'public.orders'));
     const described = await call('describe_table', { connection: 'Dev PostgreSQL', table: 'customers' });
     assert.ok(!described.isError, described.text);
-    const { columns } = JSON.parse(described.text) as { columns: { name: string; primaryKey: boolean }[] };
+    const { columns } = JSON.parse(described.text) as { columns: { name: string; primaryKey: boolean; nullable: boolean }[] };
     assert.deepStrictEqual(columns.filter((c) => c.primaryKey).map((c) => c.name), ['id']);
+    assert.strictEqual(columns.find((c) => c.name === 'id')!.nullable, false);
     const sample = await call('sample_rows', { connection: 'Dev PostgreSQL', table: 'products', limit: 2 });
     assert.ok(!sample.isError, sample.text);
     assert.deepStrictEqual(JSON.parse(sample.text), {

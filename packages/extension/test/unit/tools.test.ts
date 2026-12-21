@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_LIMITS, describeTable, findTable, json, listConnections, listTables, runQuery, sampleRows, type ToolBackend } from '../../src/tools';
+import { DEFAULT_LIMITS, describeTable, findTable, nullable, json, listConnections, listTables, runQuery, sampleRows, type ToolBackend } from '../../src/tools';
 import { ItemType, type SqlToolsConnection, type SqlToolsItem, type SqlToolsResult, type TableList } from '../../src/sqltools';
 
 const pg: SqlToolsConnection = { name: 'Local PG', driver: 'PostgreSQL', server: 'localhost', database: 'shop' };
@@ -213,5 +213,11 @@ describe('schema tools', () => {
     b.listTables.mockRejectedValueOnce(new Error('boom'));
     const r = await listTables(b, { connection: 'Local PG' });
     expect(r).toMatchObject({ isError: true, content: [{ text: 'SQLTools could not list the tables and views on Local PG: boom' }] });
+  });
+});
+
+describe('nullable', () => {
+  it('reads booleans, numbers and YES/NO, the ways drivers report it', () => {
+    expect([true, false, 1, 0, 'YES', 'NO', 'no ', undefined, 'maybe'].map(nullable)).toEqual([true, false, true, false, true, false, false, null, null]);
   });
 });

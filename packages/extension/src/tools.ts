@@ -182,6 +182,13 @@ export function qualifiedName(t: SqlToolsItem): string {
   return prefix ? `${prefix}.${t.label}` : t.label;
 }
 
+/** Drivers report nullability as a boolean, 0/1 or 'YES'/'NO'. */
+export function nullable(value: unknown): boolean | null {
+  if (typeof value === 'string') return /^(yes|true|1)$/i.test(value.trim()) ? true : /^(no|false|0)$/i.test(value.trim()) ? false : null;
+  if (typeof value === 'number' || typeof value === 'boolean') return !!value;
+  return null;
+}
+
 const describeItem = (t: SqlToolsItem) => ({
   name: t.label,
   qualifiedName: qualifiedName(t),
@@ -243,7 +250,7 @@ export async function describeTable(
         name: c.label,
         dataType: c.dataType ?? null,
         ...(c.detail ? { detail: c.detail } : {}),
-        nullable: c.isNullable ?? null,
+        nullable: nullable(c.isNullable),
         default: c.defaultValue ?? null,
         primaryKey: !!c.isPk,
         foreignKey: !!c.isFk,
