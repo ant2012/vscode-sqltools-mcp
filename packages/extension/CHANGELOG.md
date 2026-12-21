@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Releases are published to npm with trusted publishing instead of a token. The extension itself is unchanged.
+
 ## 0.2.0
 
 First public release.
