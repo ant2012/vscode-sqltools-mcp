@@ -30,6 +30,7 @@ suite('MCP for SQLTools extension', () => {
       connections.map((c) => [c.name, c.driver]).sort(),
       [
         ['Dev MySQL', 'MySQL'],
+        ['Dev PostgreSQL', 'PostgreSQL'],
         ['Fixture SQLite', 'SQLite'],
       ],
     );
@@ -80,6 +81,53 @@ suite('Queries through SQLTools (needs the dev MySQL; DB_TESTS=1)', () => {
       `message names the table: ${JSON.stringify(result.messages)}`,
     );
   });
+});
+
+suite('Schema through SQLTools (needs the dev MySQL and PostgreSQL; DB_TESTS=1)', () => {
+  let api: ExtensionApi;
+
+  suiteSetup(async function () {
+    if (!process.env.DB_TESTS) {
+      this.skip();
+    }
+    for (const id of ['mtxr.sqltools-driver-mysql', 'mtxr.sqltools-driver-pg']) {
+      await vscode.extensions.getExtension(id)!.activate();
+    }
+    api = await vscode.extensions.getExtension<ExtensionApi>('ant2012.vscode-sqltools-mcp')!.activate();
+  });
+
+  // The same shop data in both: four tables and a view. MySQL has no schemas, so its schema is the database.
+  for (const [name, schema] of [['Dev MySQL', 'shop'], ['Dev PostgreSQL', 'public']]) {
+    test(`${name}: lists tables, describes one and shows its records`, async () => {
+      const conn = (await api.sqltools.findConnection(name))!;
+      const { tables, truncated } = await api.sqltools.listTables(conn);
+      assert.ok(!truncated);
+      const shop = tables.filter((t) => t.schema === schema);
+      assert.deepStrictEqual(
+        shop.map((t) => [t.label, t.type]).sort(),
+        [
+          ['customer_revenue', 'connection.view'],
+          ['customers', 'connection.table'],
+          ['order_items', 'connection.table'],
+          ['orders', 'connection.table'],
+          ['products', 'connection.table'],
+        ],
+      );
+      const orderItems = shop.find((t) => t.label === 'order_items')!;
+      const columns = await api.sqltools.columns(conn, orderItems);
+      assert.deepStrictEqual(columns.map((c) => c.label), ['order_id', 'product_id', 'quantity', 'unit_price']);
+      assert.deepStrictEqual(columns.map((c) => !!c.isPk), [true, true, false, false]);
+      assert.deepStrictEqual(columns.map((c) => !!c.isFk), [true, true, false, false]);
+      const view = await api.sqltools.columns(conn, shop.find((t) => t.label === 'customer_revenue')!);
+      assert.deepStrictEqual(view.map((c) => c.label), ['id', 'name', 'country', 'orders', 'revenue']);
+      const [names] = await api.sqltools.query(conn, 'SELECT name FROM customers WHERE id = 5');
+      assert.strictEqual(names.results[0].name, 'Elena García', 'the seed is loaded as UTF-8');
+      const [records] = await api.sqltools.showRecords(conn, shop.find((t) => t.label === 'orders')!, 3);
+      assert.ok(!records.error, JSON.stringify(records.messages));
+      assert.strictEqual(records.results.length, 3);
+      assert.strictEqual(Number(records.total), 200);
+    });
+  }
 });
 
 suite('MCP over the socket, through the pipe script', () => {
@@ -139,7 +187,7 @@ suite('MCP over the socket, through the pipe script', () => {
 
   test('lists the tools', async () => {
     const { tools } = await client.listTools();
-    assert.deepStrictEqual(tools.map((t) => t.name).sort(), ['list_connections', 'run_query']);
+    assert.deepStrictEqual(tools.map((t) => t.name).sort(), ['describe_table', 'list_connections', 'list_tables', 'run_query', 'sample_rows']);
   });
 
   test('list_connections returns the SQLTools connections', async () => {
@@ -147,7 +195,7 @@ suite('MCP over the socket, through the pipe script', () => {
     assert.ok(!isError, text);
     assert.deepStrictEqual(
       (JSON.parse(text) as { name: string }[]).map((c) => c.name).sort(),
-      ['Dev MySQL', 'Fixture SQLite'],
+      ['Dev MySQL', 'Dev PostgreSQL', 'Fixture SQLite'],
     );
   });
 
@@ -167,7 +215,7 @@ suite('MCP over the socket, through the pipe script', () => {
     const { text, isError } = await call('run_query', { connection: 'Fixture SQLite', sql: 'SELECT 1' });
     assert.ok(isError);
     assert.match(text, /did not allow read access/);
-    assert.deepStrictEqual(asked.map((a) => [a.connection.name, a.level, a.sql]), [['Fixture SQLite', 'read', 'SELECT 1']]);
+    assert.deepStrictEqual(asked.map((a) => [a.connection.name, a.level, a.action]), [['Fixture SQLite', 'read', { sql: 'SELECT 1' }]]);
   });
 
   test('run_query asks for write access for SQL that may write', async () => {
@@ -186,7 +234,7 @@ suite('MCP over the socket, through the pipe script', () => {
     const connections = JSON.parse((await call('list_connections')).text) as { name: string; access: string }[];
     assert.deepStrictEqual(
       Object.fromEntries(connections.map((c) => [c.name, c.access])),
-      { 'Dev MySQL': 'none', 'Fixture SQLite': 'read' },
+      { 'Dev MySQL': 'none', 'Dev PostgreSQL': 'none', 'Fixture SQLite': 'read' },
     );
     await api.access.revoke();
   });
@@ -206,6 +254,32 @@ suite('MCP over the socket, through the pipe script', () => {
     // The session grant covers the next read without asking.
     await call('run_query', { connection: 'Dev MySQL', sql: 'SELECT 1' });
     assert.strictEqual(asked.length, 1);
+  });
+
+  test('schema tools ask for read once and return tables, columns and rows (needs the dev PostgreSQL; DB_TESTS=1)', async function () {
+    if (!process.env.DB_TESTS) {
+      this.skip();
+    }
+    await api.access.revoke();
+    await vscode.extensions.getExtension('mtxr.sqltools-driver-pg')!.activate();
+    const asked = answer('session');
+    const tables = await call('list_tables', { connection: 'Dev PostgreSQL' });
+    assert.ok(!tables.isError, tables.text);
+    assert.ok((JSON.parse(tables.text) as { tables: { qualifiedName: string }[] }).tables.some((t) => t.qualifiedName === 'public.orders'));
+    const described = await call('describe_table', { connection: 'Dev PostgreSQL', table: 'customers' });
+    assert.ok(!described.isError, described.text);
+    const { columns } = JSON.parse(described.text) as { columns: { name: string; primaryKey: boolean; nullable: boolean }[] };
+    assert.deepStrictEqual(columns.filter((c) => c.primaryKey).map((c) => c.name), ['id']);
+    assert.strictEqual(columns.find((c) => c.name === 'id')!.nullable, false);
+    const sample = await call('sample_rows', { connection: 'Dev PostgreSQL', table: 'products', limit: 2 });
+    assert.ok(!sample.isError, sample.text);
+    assert.deepStrictEqual(JSON.parse(sample.text), {
+      ...JSON.parse(sample.text),
+      totalRows: 5,
+    });
+    assert.strictEqual((JSON.parse(sample.text) as { rows: unknown[] }).rows.length, 2);
+    assert.deepStrictEqual(asked.map((a) => [a.level, a.action]), [['read', { tool: 'list the tables and views' }]]);
+    await api.access.revoke();
   });
 
   test('run_query runs a write once the user allows it (needs the dev MySQL; DB_TESTS=1)', async function () {

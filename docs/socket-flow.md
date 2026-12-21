@@ -104,20 +104,21 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
+  schema["list_tables, describe_table or<br/>sample_rows on connection C"] --> need_r
   call["run_query on connection C"] --> kind{"isReadOnlySql?"}
   kind -->|yes| need_r["needs: read"]
   kind -->|no| need_w["needs: write"]
   need_r --> fp
   need_w --> fp
   fp["fingerprint = hash of C's current<br/>SQLTools settings"] --> lookup{"grant for C with that permission<br/>(write also covers read)<br/>and the same fingerprint?"}
-  lookup -->|yes| run["run the query"]
+  lookup -->|yes| run["run the call"]
   lookup -->|"no grant, or C changed"| ask["VS Code dialog"]
   ask -->|Deny| err["error to the agent"]
   ask -->|Allow| run
   ask -->|"Allow for This Session /<br/>Always Allow / Always Allow All"| store["store grant(s) with<br/>each connection's fingerprint"] --> run
 ```
 
-- **Two permissions per connection, asked the same way.** Read and write each get the same dialog with the same choices. A write grant also allows reads on that connection.
+- **Two permissions per connection, asked the same way.** Read and write each get the same dialog with the same choices. A write grant also allows reads on that connection. The schema tools always need read; their dialog says what the tool does instead of showing SQL.
 - **Choices:** Deny (also Esc), Allow (this call only), Allow for This Session (until VS Code reloads or closes), Always Allow "<connection>" (stored in workspace storage), Always Allow All.
 - **"Always Allow All"** stores an always grant for each connection that exists at that moment. It is not a wildcard: a connection added later has no grant, so its first use asks.
 - **A changed connection asks again.** Each grant stores a fingerprint: a salted SHA-256 of the connection's SQLTools settings (every field except runtime state such as `isConnected`). If anything changes (server, database, user, driver options, even the name), the fingerprint no longer matches, the old grant is dropped, and the next use asks again. The same applies to session grants.

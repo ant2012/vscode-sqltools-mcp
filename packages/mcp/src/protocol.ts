@@ -9,7 +9,7 @@ import * as path from 'node:path';
 export const SHIM_PROTOCOL_VERSION = 1;
 
 /** The MCP tools the server exposes (docs/design.md §5). */
-export const TOOL_NAMES = ['list_connections', 'run_query'] as const;
+export const TOOL_NAMES = ['list_connections', 'list_tables', 'describe_table', 'sample_rows', 'run_query'] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
 

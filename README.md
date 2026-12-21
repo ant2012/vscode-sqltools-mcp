@@ -2,7 +2,7 @@
 
 A VS Code extension that gives Claude Code, Copilot agent mode and other AI agents controlled access to the connections you already have in [SQLTools](https://marketplace.visualstudio.com/items?itemName=mtxr.sqltools). It runs an MCP server inside VS Code and sends every query through SQLTools and its drivers, so any database SQLTools supports works, and agents never see passwords.
 
-Status: early development (M2: MCP server with `list_connections` and `run_query`, and per-connection read and write approval in VS Code). See the [design](docs/design.md).
+Status: early development (M3: MCP tools `list_connections`, `list_tables`, `describe_table`, `sample_rows` and `run_query`, with per-connection read and write approval in VS Code). See the [design](docs/design.md).
 
 ## Repository layout
 
@@ -12,7 +12,7 @@ Status: early development (M2: MCP server with `list_connections` and `run_query
 | `packages/mcp` | Shared code: tool names, pipe protocol, read-only SQL check |
 | `packages/mcp-shim` | stdio pipe script, published to npm as `sqltools-mcp` (bundled into `bin/`) |
 | `scripts/bundle.mjs` | esbuild bundles: the extension, and the pipe script for the extension and for npm |
-| `dev/` | Test MySQL in Docker |
+| `dev/` | Test MySQL and PostgreSQL in Docker |
 
 ## Development
 
@@ -24,7 +24,7 @@ npm run build             # compile all packages and bundle the extension
 npm run lint
 npm test                  # unit tests
 npm run test:extension    # extension tests in a real VS Code with SQLTools installed
-npm run db:up             # start the test MySQL (Docker)
+npm run db:up             # start the test MySQL and PostgreSQL (Docker)
 DB_TESTS=1 npm run test:extension   # also run queries through SQLTools against it
 npm run package           # build a .vsix into dist/
 ```

@@ -1,15 +1,18 @@
 import { isReadOnlySql } from '@vscode-sqltools-mcp/mcp';
-import type { Access, Level } from './access';
-import { connectionId, resultMessages, type SqlToolsConnection, type SqlToolsResult } from './sqltools';
+import type { Access, Action, Level } from './access';
+import { connectionId, ItemType, resultMessages, type SqlToolsConnection, type SqlToolsItem, type SqlToolsResult, type TableList } from './sqltools';
 
 /** What the tools need: SQLTools (through the bridge), access control and the audit log. */
 export interface ToolBackend {
   listConnections(): Promise<SqlToolsConnection[]>;
   findConnection(nameOrId: string): Promise<SqlToolsConnection | undefined>;
   query(conn: SqlToolsConnection, sql: string): Promise<SqlToolsResult[]>;
+  listTables(conn: SqlToolsConnection): Promise<TableList>;
+  columns(conn: SqlToolsConnection, table: SqlToolsItem): Promise<SqlToolsItem[]>;
+  showRecords(conn: SqlToolsConnection, table: SqlToolsItem, limit: number): Promise<SqlToolsResult[]>;
   accessOf(conn: SqlToolsConnection): Access;
   /** Asks the user in VS Code when no grant covers this access. */
-  authorize(conn: SqlToolsConnection, level: Level, sql: string): Promise<boolean>;
+  authorize(conn: SqlToolsConnection, level: Level, action: Action): Promise<boolean>;
   audit(line: string): void;
 }
 
@@ -102,7 +105,7 @@ export async function runQuery(backend: ToolBackend, args: { connection: string;
     return error(`No SQLTools connection named "${args.connection}". Call list_connections to see the available ones.`);
   }
   const level: Level = isReadOnlySql(args.sql) ? 'read' : 'write';
-  if (!(await backend.authorize(conn, level, args.sql))) {
+  if (!(await backend.authorize(conn, level, { sql: args.sql }))) {
     backend.audit(`DENIED ${level} on "${conn.name}": ${oneLine(args.sql)}`);
     return error(`The user did not allow ${level} access to "${conn.name}" for this query.`);
   }
@@ -133,4 +136,145 @@ export async function runQuery(backend: ToolBackend, args: { connection: string;
   );
   const failed = statements.length > 0 && statements.every((s) => s.error);
   return { ...text(fit(statements, limits.maxResultChars)), ...(failed ? { isError: true } : {}) };
+}
+
+const noConnection = (name: string) =>
+  error(`No SQLTools connection named "${name}". Call list_connections to see the available ones.`);
+
+/**
+ * Runs a schema tool: asks for read access, then calls SQLTools with the timeout, writing the
+ * call and its outcome to the audit log.
+ */
+async function readTool(
+  backend: ToolBackend,
+  args: { connection: string },
+  tool: { name: string; action: string },
+  limits: Limits,
+  work: (conn: SqlToolsConnection) => Promise<ToolResult>,
+): Promise<ToolResult> {
+  const conn = await backend.findConnection(args.connection);
+  if (!conn) return noConnection(args.connection);
+  if (!(await backend.authorize(conn, 'read', { tool: tool.action }))) {
+    backend.audit(`DENIED read on "${conn.name}": ${tool.name}`);
+    return error(`The user did not allow read access to "${conn.name}".`);
+  }
+  backend.audit(`RUN read on "${conn.name}": ${tool.name}`);
+  try {
+    const result = await withTimeout(work(conn), limits.queryTimeoutMs);
+    backend.audit(`DONE on "${conn.name}": ${tool.name}${result.isError ? ' (error)' : ''}`);
+    return result;
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    backend.audit(`FAILED on "${conn.name}": ${reason}`);
+    return error(`SQLTools could not ${tool.action} on ${conn.name}: ${reason}`);
+  }
+}
+
+const TABLE_KIND: Record<string, string> = {
+  [ItemType.table]: 'table',
+  [ItemType.view]: 'view',
+  [ItemType.materializedView]: 'materialized view',
+};
+
+/** The name to show for a table: schema-qualified, or database-qualified when the driver has no schemas. */
+export function qualifiedName(t: SqlToolsItem): string {
+  const prefix = t.schema || t.database;
+  return prefix ? `${prefix}.${t.label}` : t.label;
+}
+
+/** Drivers report nullability as a boolean, 0/1 or 'YES'/'NO'. */
+export function nullable(value: unknown): boolean | null {
+  if (typeof value === 'string') return /^(yes|true|1)$/i.test(value.trim()) ? true : /^(no|false|0)$/i.test(value.trim()) ? false : null;
+  if (typeof value === 'number' || typeof value === 'boolean') return !!value;
+  return null;
+}
+
+const describeItem = (t: SqlToolsItem) => ({
+  name: t.label,
+  qualifiedName: qualifiedName(t),
+  type: TABLE_KIND[t.type] ?? t.type,
+  ...(t.schema ? { schema: t.schema } : {}),
+  ...(t.database ? { database: t.database } : {}),
+});
+
+/**
+ * Finds `name` among the tables the driver listed. Only the driver's own items reach SQLTools,
+ * never the agent's text, because drivers put table names into SQL without escaping them.
+ */
+export function findTable(
+  tables: SqlToolsItem[],
+  name: string,
+  conn: SqlToolsConnection,
+): { table: SqlToolsItem } | { error: string } {
+  const names = (t: SqlToolsItem) =>
+    [t.label, qualifiedName(t), t.schema && `${t.schema}.${t.label}`, t.database && `${t.database}.${t.label}`, t.database && t.schema && `${t.database}.${t.schema}.${t.label}`].filter(
+      (n): n is string => !!n,
+    );
+  let found = tables.filter((t) => names(t).includes(name));
+  if (!found.length) found = tables.filter((t) => names(t).some((n) => n.toLowerCase() === name.toLowerCase()));
+  if (found.length > 1) {
+    const inDefault = found.filter((t) => !t.database || t.database === conn.database);
+    if (inDefault.length) found = inDefault;
+  }
+  const [table] = found;
+  if (!table) return { error: `No table or view named "${name}" on ${conn.name}. Call list_tables to see them.` };
+  if (found.length > 1) {
+    return { error: `"${name}" matches several tables on ${conn.name}: ${found.map(qualifiedName).join(', ')}. Pass one of these names.` };
+  }
+  return { table };
+}
+
+export async function listTables(backend: ToolBackend, args: { connection: string }, limits: Limits = DEFAULT_LIMITS): Promise<ToolResult> {
+  return readTool(backend, args, { name: 'list_tables', action: 'list the tables and views' }, limits, async (conn) => {
+    const { tables, truncated } = await backend.listTables(conn);
+    return text({
+      tables: tables.map(describeItem),
+      ...(truncated ? { truncated: 'Not every table is listed: the database has too many. Use run_query on its catalog to see the rest.' } : {}),
+    });
+  });
+}
+
+export async function describeTable(
+  backend: ToolBackend,
+  args: { connection: string; table: string },
+  limits: Limits = DEFAULT_LIMITS,
+): Promise<ToolResult> {
+  const action = `describe the columns of "${args.table}"`;
+  return readTool(backend, args, { name: `describe_table ${args.table}`, action }, limits, async (conn) => {
+    const found = findTable((await backend.listTables(conn)).tables, args.table, conn);
+    if ('error' in found) return error(found.error);
+    const columns = await backend.columns(conn, found.table);
+    return text({
+      ...describeItem(found.table),
+      columns: columns.map((c) => ({
+        name: c.label,
+        dataType: c.dataType ?? null,
+        ...(c.detail ? { detail: c.detail } : {}),
+        nullable: nullable(c.isNullable),
+        default: c.defaultValue ?? null,
+        primaryKey: !!c.isPk,
+        foreignKey: !!c.isFk,
+      })),
+    });
+  });
+}
+
+export async function sampleRows(
+  backend: ToolBackend,
+  args: { connection: string; table: string; limit?: number },
+  limits: Limits = DEFAULT_LIMITS,
+): Promise<ToolResult> {
+  const limit = Math.max(1, Math.min(args.limit ?? 10, limits.maxRows));
+  const action = `read the first ${limit} rows of "${args.table}"`;
+  return readTool(backend, args, { name: `sample_rows ${args.table} (${limit})`, action }, limits, async (conn) => {
+    const found = findTable((await backend.listTables(conn)).tables, args.table, conn);
+    if ('error' in found) return error(found.error);
+    const [result] = await backend.showRecords(conn, found.table, limit);
+    if (!result || result.error) return error(resultMessages(result ?? ({} as SqlToolsResult)).join('\n') || 'SQLTools returned no rows.');
+    const [statement] = fit(
+      [{ query: result.query, columns: result.cols ?? [], rows: (result.results ?? []).slice(0, limit), rowCount: result.total ?? result.results?.length ?? 0 }],
+      limits.maxResultChars,
+    );
+    return text({ ...describeItem(found.table), columns: statement!.columns, rows: statement!.rows, totalRows: statement!.rowCount, ...(statement!.truncated ? { truncated: statement!.truncated } : {}) });
+  });
 }

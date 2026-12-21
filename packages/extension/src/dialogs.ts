@@ -36,14 +36,20 @@ function describe(request: AccessRequest): { message: string; detail: string } {
   const c = request.connection;
   const where = [c.driver, c.database].filter(Boolean).join(', ');
   const verb = request.level === 'write' ? 'write to' : 'read from';
-  const sql = request.sql.length > 2000 ? `${request.sql.slice(0, 2000)}…` : request.sql;
+  let what: string;
+  if ('sql' in request.action) {
+    const sql = request.action.sql.length > 2000 ? `${request.action.sql.slice(0, 2000)}…` : request.action.sql;
+    what =
+      (request.level === 'write'
+        ? 'This SQL may change data or settings. Write access also allows reads.\n\n'
+        : 'This SQL only reads data.\n\n') + sql;
+  } else {
+    what = `The agent wants to ${request.action.tool}.`;
+  }
   return {
     message: `Allow agents to ${verb} "${c.name}"${where ? ` (${where})` : ''}?`,
     detail:
-      (request.level === 'write'
-        ? 'This SQL may change data or settings. Write access also allows reads.\n\n'
-        : 'This SQL only reads data.\n\n') +
-      sql +
+      what +
       `\n\n"Always Allow All" gives ${request.level} access to every connection this project has now. Connections added later, or changed, will ask again.`,
   };
 }

@@ -66,7 +66,8 @@ SQLTools has no public API for running queries. Its `activate()` returns an obje
 | `connection/GetConnectionPasswordRequest` | The password SQLTools has cached for a connection. |
 | `connection/ConnectRequest` | Opens a connection, with a password when the connection has `askForPassword`. |
 | `connection/RunCommandRequest` with `command: "query"` | Runs SQL with the connection's SQLTools driver and returns its result sets. |
-| `connection/RunCommandRequest` with `command: "searchItems"` / `"getChildrenForItem"` / `"describeTable"` | Lists tables and describes them, the same way the SQLTools explorer does. |
+| `connection/GetChildrenForTreeItemRequest` | The items of the SQLTools explorer tree: databases, schemas, tables, views and their columns. |
+| `connection/RunCommandRequest` with `command: "showRecords"` | The first rows of a table and its row count, with the driver's own query (SQLTools' *Show Table Records*). |
 | `connection/ReleaseResultsRequest` | Frees the results SQLTools keeps for its results view, after each query. |
 
 Running queries this way doesn't open the SQLTools results view and doesn't change which connection is active in SQLTools.
@@ -97,10 +98,12 @@ There is no HTTP server and no TCP port. The extension runs the MCP server on a 
 | Tool | Purpose |
 |---|---|
 | `list_connections` | The SQLTools connections in this project: name, driver, database, and the agent's current access. |
-| `list_tables` | Tables and views of a connection, from the SQLTools driver's `searchItems`. |
-| `describe_table` | Columns, types and keys of a table, from the driver's `describeTable` and `getChildrenForItem`. |
-| `sample_rows` | The first N rows of a table, from the driver's `showRecords`. |
+| `list_tables` | Tables, views and materialized views of a connection, with their schema and database. |
+| `describe_table` | A table's columns: data type, nullability, default, and whether each is in a primary or foreign key. |
+| `sample_rows` | The first rows of a table (10 by default, at most 500) and its total row count. |
 | `run_query` | Runs SQL and returns columns, rows (at most 500 per statement) and messages for each statement. |
+
+**How the schema tools work.** They walk the tree the SQLTools explorer shows, through the driver: from the connection to its databases, schemas, and their *Tables*, *Views* and *Materialized Views* groups, then a table's *Columns* group. So they work with any driver that fills the explorer, whatever its tree looks like (MySQL has databases and tables; PostgreSQL adds schemas). The walk stops at 1,000 tables or 300 requests to the driver and says so. A column that is in both a primary and a foreign key comes from the drivers twice; the bridge merges it. A table is named by its name or `schema.name` (the database stands in for the schema in MySQL); a bare name that several schemas have is taken from the connection's database, or else the tool asks for a qualified name.
 
 ## 6. Safety
 
@@ -110,6 +113,7 @@ There is no HTTP server and no TCP port. The extension runs the MCP server on a 
 - **"Always Allow All"** stores an always grant for each connection the project has at that moment. It is not a wildcard: a connection added later has no grant, so its first use asks.
 - **A changed connection asks again.** Each grant stores the connection's fingerprint: a salted SHA-256 of its SQLTools settings, every field except runtime state such as `isConnected`. If anything changes (server, database, user, driver options, even the name), the fingerprint no longer matches, the grant is dropped, and the next use asks again. Grants are dropped as soon as SQLTools' connection settings change, and whenever the connections are listed or a query asks for access, so undoing a change doesn't bring an old grant back. Session grants work the same way. The salt is random per project and kept in workspace storage.
 - **No global bypass.** There is no setting that grants access without asking.
+- **Schema tools need read.** `list_tables`, `describe_table` and `sample_rows` ask for read access with the same dialog, which says what the tool does instead of showing SQL. The table an agent names is looked up in the driver's own list, and only that list item goes to the driver, never the agent's text: drivers put table names into SQL without escaping them.
 - **What the read-only check is.** It works on the SQL text: it strips comments, strings and quoted identifiers, then requires every statement to start with a read keyword (`SELECT`, `WITH`, `SHOW`, `EXPLAIN`, …) and to contain no write keyword (`INSERT`, `INTO`, `SET`, `CALL`, …, and `FOR UPDATE`). It errs toward "write". It can't see side effects inside functions (`SELECT nextval(…)`), and SQLTools drivers have no read-only mode to fall back on, so the extension tells users to give agents a database user with only the rights they need.
 - **One dialog at a time.** Concurrent calls wait for the dialog that is open, so one answer covers them when it grants access for the session or longer.
 - **Revoking:** *"SQLTools MCP: Manage Agent Access…"* lists grants per connection and removes the ones picked.
@@ -122,5 +126,5 @@ There is no HTTP server and no TCP port. The extension runs the MCP server on a 
 1. **M0, skeleton (done):** monorepo, build, lint and tests in CI; the SQLTools bridge (list connections, connect, query); the read-only SQL check; extension tests in VS Code with SQLTools and its MySQL driver installed, running real queries against a test MySQL.
 2. **M1, MCP server (done):** MCP server on the local socket, `list_connections` and `run_query`, the stdio pipe script, Copilot registration and the *Connect an Agent* command.
 3. **M2, access control (done):** read and write grants with VS Code dialogs, connection fingerprints, *Manage Agent Access*, limits and the audit channel.
-4. **M3, schema tools:** `list_tables`, `describe_table`, `sample_rows` for the drivers SQLTools ships (PostgreSQL, MySQL, MSSQL, SQLite).
+4. **M3, schema tools (done):** `list_tables`, `describe_table` and `sample_rows`, from the SQLTools explorer tree; extension tests against MySQL and PostgreSQL.
 5. **Public release:** make the repo public, publish to the Marketplace, Open VSX and npm.

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SqlToolsBridge, connectionId, resultMessages, type SqlToolsApi, type SqlToolsConnection } from '../../src/sqltools';
+import { ItemType, SqlToolsBridge, connectionId, resultMessages, type SqlToolsApi, type SqlToolsConnection, type SqlToolsItem } from '../../src/sqltools';
 
 const pg: SqlToolsConnection = { name: 'Local PG', driver: 'PostgreSQL', server: 'db.local', database: 'shop/main' };
 
@@ -85,5 +85,74 @@ describe('resolveConnection hook', () => {
     const driverExports = vi.fn();
     await new SqlToolsBridge(api, async () => undefined, driverExports).connect({ ...pg, isConnected: true });
     expect(driverExports).not.toHaveBeenCalled();
+  });
+});
+
+describe('schema walk', () => {
+  type Tree = { item: SqlToolsItem; parent?: SqlToolsItem };
+  const group = (label: string, childType: string): SqlToolsItem => ({ label, type: ItemType.group, childType });
+  const table = (label: string, schema: string, type: string = ItemType.table): SqlToolsItem => ({ label, type, schema, database: 'shop' });
+
+  /** A PostgreSQL-shaped tree: databases, a Schemas group, schemas, then Tables and Views groups. */
+  function pgTree({ item, parent }: Tree): SqlToolsItem[] {
+    switch (item.type) {
+      case ItemType.connectedConnection:
+        return [{ label: 'shop', type: ItemType.database, database: 'shop' }];
+      case ItemType.database:
+        return [group('Schemas', ItemType.schema), group('Event triggers', 'connection.trigger')];
+      case ItemType.schema:
+        return [group('Tables', ItemType.table), group('Views', ItemType.view), group('Functions', 'connection.function')];
+      case ItemType.group:
+        if (item.childType === ItemType.schema) return [{ label: 'public', type: ItemType.schema, schema: 'public', database: 'shop' }];
+        if (item.childType === ItemType.table) return [table('customers', parent!.schema!), table('orders', parent!.schema!)];
+        if (item.childType === ItemType.view) return [table('customer_revenue', parent!.schema!, ItemType.view)];
+        if (item.childType === ItemType.column) {
+          return [{ label: 'id', type: ItemType.column, isPk: true, isFk: false }, { label: 'id', type: ItemType.column, isPk: false, isFk: true }];
+        }
+        throw new Error(`walked into ${item.label}`);
+    }
+    return [];
+  }
+
+  const connected = { ...pg, isConnected: true };
+  const bridge = (tree: (t: Tree) => SqlToolsItem[]) =>
+    fakeApi({ 'connection/GetChildrenForTreeItemRequest': (p) => tree(p as unknown as Tree) });
+
+  it('walks databases, schemas and their Tables and Views groups, skipping the rest', async () => {
+    const { api } = bridge(pgTree);
+    const { tables, truncated } = await new SqlToolsBridge(api, async () => undefined).listTables(connected);
+    expect(tables.map((t) => `${t.schema}.${t.label}`)).toEqual(['public.customers', 'public.orders', 'public.customer_revenue']);
+    expect(truncated).toBeUndefined();
+  });
+
+  it('stops at the table limit', async () => {
+    const { api } = bridge(pgTree);
+    const { tables, truncated } = await new SqlToolsBridge(api, async () => undefined).listTables(connected, 2);
+    expect(tables).toHaveLength(2);
+    expect(truncated).toBe(true);
+  });
+
+  it('reads columns once each from the Columns group, or from the item itself', async () => {
+    const { api, sendRequest } = bridge(pgTree);
+    const b = new SqlToolsBridge(api, async () => undefined);
+    const t = table('customers', 'public');
+    // A column in a primary and a foreign key comes once, with both flags.
+    expect(await b.columns(connected, t)).toEqual([{ label: 'id', type: ItemType.column, isPk: true, isFk: true }]);
+    expect(sendRequest.mock.calls[0]![1]).toMatchObject({ item: { childType: ItemType.column }, parent: t });
+    const view = bridge(({ item }) => (item.type === ItemType.view ? [{ label: 'n', type: ItemType.column }] : []));
+    expect(await new SqlToolsBridge(view.api, async () => undefined).columns(connected, table('v', 'public', ItemType.view))).toEqual([
+      { label: 'n', type: ItemType.column },
+    ]);
+  });
+
+  it('shows records with the driver and releases them', async () => {
+    const { api, sendRequest } = fakeApi({ 'connection/RunCommandRequest': () => [{ results: [] }] });
+    const t = table('orders', 'public');
+    await new SqlToolsBridge(api, async () => undefined).showRecords(connected, t, 3);
+    const run = sendRequest.mock.calls[0]![1] as { command: string; args: [SqlToolsItem, { pageSize: number; requestId: string }] };
+    expect(run.command).toBe('showRecords');
+    expect(run.args[0]).toBe(t);
+    expect(run.args[1].pageSize).toBe(3);
+    expect(sendRequest.mock.calls[1]).toEqual(['connection/ReleaseResultsRequest', { connId: connectionId(pg), requestId: run.args[1].requestId }]);
   });
 });

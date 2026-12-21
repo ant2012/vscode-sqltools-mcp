@@ -15,7 +15,7 @@
     "typecheck": "tsc -b && tsc -p tsconfig.tests.json",
     "lint": "eslint .",
     "test": "vitest run",
-    "db:up": "docker compose -f dev/docker-compose.yml up -d --wait mysql",
+    "db:up": "docker compose -f dev/docker-compose.yml up -d --wait mysql postgres",
     "db:down": "docker compose -f dev/docker-compose.yml down",
     "test:extension": "npm run test:vscode -w vscode-sqltools-mcp",
     "package": "npm run package -w vscode-sqltools-mcp",

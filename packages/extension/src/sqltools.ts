@@ -17,7 +17,43 @@ const Requests = {
   connect: 'connection/ConnectRequest',
   runCommand: 'connection/RunCommandRequest',
   releaseResults: 'connection/ReleaseResultsRequest',
+  getChildren: 'connection/GetChildrenForTreeItemRequest',
 } as const;
+
+/** The item types SQLTools drivers use in the explorer tree (ContextValue in @sqltools/types). */
+export const ItemType = {
+  connection: 'connection',
+  connectedConnection: 'connectedConnection',
+  database: 'connection.database',
+  schema: 'connection.schema',
+  group: 'connection.resource_group',
+  table: 'connection.table',
+  view: 'connection.view',
+  materializedView: 'connection.materializedView',
+  column: 'connection.column',
+} as const;
+
+/** An explorer tree item, as a driver returns it (NSDatabase.SearchableItem and friends). */
+export interface SqlToolsItem {
+  label: string;
+  type: string;
+  database?: string;
+  schema?: string;
+  childType?: string;
+  [key: string]: unknown;
+}
+
+/** Items that are tables, views or materialized views. */
+export const TABLE_TYPES: readonly string[] = [ItemType.table, ItemType.view, ItemType.materializedView];
+/** Items the table walk opens: the connection, databases, schemas, and the groups that hold those or tables. */
+const WALK_TYPES: readonly string[] = [ItemType.connection, ItemType.connectedConnection, ItemType.database, ItemType.schema];
+const WALK_GROUPS: readonly string[] = [ItemType.database, ItemType.schema, ...TABLE_TYPES];
+
+export interface TableList {
+  tables: SqlToolsItem[];
+  /** Set when the walk stopped at a limit before it saw every table. */
+  truncated?: boolean;
+}
 
 /** The parts of a SQLTools connection setting (`sqltools.connections`) that we use. */
 export interface SqlToolsConnection {
@@ -131,21 +167,71 @@ export class SqlToolsBridge {
     return { ...connected, id: connectionId(connected) };
   }
 
-  /** Runs SQL through the connection's SQLTools driver and returns every result set. */
-  async query(conn: SqlToolsConnection, sql: string): Promise<SqlToolsResult[]> {
+  /** The children of an explorer tree item, as the SQLTools explorer gets them. */
+  private async children(conn: SqlToolsConnection, item: SqlToolsItem, parent?: SqlToolsItem): Promise<SqlToolsItem[]> {
+    return (await this.api.client.sendRequest<SqlToolsItem[]>(Requests.getChildren, { conn, item, parent })) ?? [];
+  }
+
+  /**
+   * The tables and views the driver shows in the SQLTools explorer, found by walking its tree
+   * from the connection through databases, schemas and their Tables and Views groups. Stops at
+   * `maxTables` tables or `maxRequests` requests to the driver.
+   */
+  async listTables(conn: SqlToolsConnection, maxTables = 1000, maxRequests = 300): Promise<TableList> {
+    const connected = await this.connect(conn);
+    const root: SqlToolsItem = { label: conn.name, type: ItemType.connectedConnection, database: conn.database, schema: '' };
+    const queue: { item: SqlToolsItem; parent?: SqlToolsItem }[] = [{ item: root }];
+    const tables: SqlToolsItem[] = [];
+    let requests = 0;
+    while (queue.length) {
+      if (tables.length >= maxTables || requests >= maxRequests) return { tables: tables.slice(0, maxTables), truncated: true };
+      const { item, parent } = queue.shift()!;
+      requests++;
+      for (const child of await this.children(connected, item, parent)) {
+        if (TABLE_TYPES.includes(child.type)) tables.push(child);
+        else if (WALK_TYPES.includes(child.type) || (child.type === ItemType.group && WALK_GROUPS.includes(child.childType ?? ''))) {
+          queue.push({ item: child, parent: item });
+        }
+      }
+    }
+    return { tables: tables.slice(0, maxTables), ...(tables.length > maxTables ? { truncated: true } : {}) };
+  }
+
+  /** A table's columns, once each, from its Columns group in the explorer (or its own children, for drivers without one). */
+  async columns(conn: SqlToolsConnection, table: SqlToolsItem): Promise<SqlToolsItem[]> {
+    const connected = await this.connect(conn);
+    const group: SqlToolsItem = { label: 'Columns', type: ItemType.group, childType: ItemType.column };
+    let columns = (await this.children(connected, group, table)).filter((c) => c.type === ItemType.column);
+    if (!columns.length) columns = (await this.children(connected, table)).filter((c) => c.type === ItemType.column);
+    // Drivers join the key usage table, so a column in a primary and a foreign key comes twice.
+    const merged = new Map<string, SqlToolsItem>();
+    for (const c of columns) {
+      const seen = merged.get(c.label);
+      merged.set(c.label, seen ? { ...seen, isPk: !!(seen.isPk || c.isPk), isFk: !!(seen.isFk || c.isFk) } : c);
+    }
+    return [...merged.values()];
+  }
+
+  /** The first `limit` rows of a table, with the driver's own query (SQLTools' Show Table Records). */
+  async showRecords(conn: SqlToolsConnection, table: SqlToolsItem, limit: number): Promise<SqlToolsResult[]> {
+    return this.run(conn, 'showRecords', (requestId) => [table, { pageSize: limit, page: 0, requestId }]);
+  }
+
+  /** Runs a SQLTools connection command, then releases the results SQLTools keeps for its results view. */
+  private async run(conn: SqlToolsConnection, command: string, args: (requestId: string) => unknown[]): Promise<SqlToolsResult[]> {
     const connected = await this.connect(conn);
     const requestId = `sqltools-mcp:${Date.now()}:${Math.random().toString(36).slice(2)}`;
     try {
-      return await this.api.client.sendRequest<SqlToolsResult[]>(Requests.runCommand, {
-        conn: connected,
-        command: 'query',
-        args: [sql, { requestId, throwIfError: false }],
-      });
+      return await this.api.client.sendRequest<SqlToolsResult[]>(Requests.runCommand, { conn: connected, command, args: args(requestId) });
     } finally {
-      // SQLTools keeps results for its results view until released.
       await this.api.client
         .sendRequest(Requests.releaseResults, { connId: connected.id, requestId })
         .catch(() => undefined);
     }
+  }
+
+  /** Runs SQL through the connection's SQLTools driver and returns every result set. */
+  async query(conn: SqlToolsConnection, sql: string): Promise<SqlToolsResult[]> {
+    return this.run(conn, 'query', (requestId) => [sql, { requestId, throwIfError: false }]);
   }
 }

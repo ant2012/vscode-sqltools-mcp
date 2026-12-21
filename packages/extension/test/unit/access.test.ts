@@ -11,7 +11,7 @@ function setup(...answers: Choice[]) {
   const prompt = vi.fn<Prompt>(async () => answers.shift() ?? 'deny');
   const access = new AccessControl(store, 'salt', prompt);
   let connections = [dev, prod];
-  const authorize = (c: SqlToolsConnection, level: 'read' | 'write') => access.authorize(c, level, 'sql', async () => connections);
+  const authorize = (c: SqlToolsConnection, level: 'read' | 'write') => access.authorize(c, level, { sql: 'sql' }, async () => connections);
   return { access, prompt, authorize, stored: () => stored, setConnections: (c: SqlToolsConnection[]) => (connections = c), restart: () => new AccessControl(store, 'salt', prompt) };
 }
 
@@ -19,7 +19,7 @@ describe('AccessControl', () => {
   it('asks when there is no grant, and Deny refuses', async () => {
     const t = setup('deny');
     expect(await t.authorize(dev, 'read')).toBe(false);
-    expect(t.prompt).toHaveBeenCalledWith({ connection: dev, level: 'read', sql: 'sql' });
+    expect(t.prompt).toHaveBeenCalledWith({ connection: dev, level: 'read', action: { sql: 'sql' } });
     expect(t.access.accessOf(dev)).toBe('none');
   });
 

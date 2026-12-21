@@ -1,5 +1,7 @@
 -- Sample "shop" schema for local testing (MySQL).
 USE shop;
+-- The init script runs the mysql client with latin1; this file is UTF-8.
+SET NAMES utf8mb4;
 
 CREATE TABLE customers (
   id          INT AUTO_INCREMENT PRIMARY KEY,

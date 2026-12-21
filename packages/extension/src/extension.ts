@@ -75,8 +75,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     },
     findConnection: (nameOrId) => sqltools.findConnection(nameOrId),
     query: (conn, sql) => sqltools.query(conn, sql),
+    listTables: (conn) => sqltools.listTables(conn),
+    columns: (conn, table) => sqltools.columns(conn, table),
+    showRecords: (conn, table, limit) => sqltools.showRecords(conn, table, limit),
     accessOf: (conn) => access.accessOf(conn),
-    authorize: (conn, level, sql) => access.authorize(conn, level, sql, () => sqltools.listConnections()),
+    authorize: (conn, level, action) => access.authorize(conn, level, action, () => sqltools.listConnections()),
     audit: (line) => activity.info(line),
   };
   const shimPath = path.join(context.extensionPath, 'dist', 'shim.js');
