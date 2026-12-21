@@ -13,6 +13,15 @@
       "database": "shop",
       "username": "dev",
       "password": "dev"
+    },
+    {
+      "name": "Dev PostgreSQL",
+      "driver": "PostgreSQL",
+      "server": "127.0.0.1",
+      "port": 55432,
+      "database": "shop",
+      "username": "dev",
+      "password": "dev"
     }
   ]
 }

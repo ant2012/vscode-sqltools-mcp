@@ -16,10 +16,13 @@ export interface Grant {
   grantedAt: string;
 }
 
+/** What the agent wants to do, as the dialog shows it: the SQL it runs, or what a tool does. */
+export type Action = { sql: string } | { tool: string };
+
 export interface AccessRequest {
   connection: SqlToolsConnection;
   level: Level;
-  sql: string;
+  action: Action;
 }
 
 /** Where "Always" grants and the fingerprint salt are kept (VS Code workspace storage). */
@@ -74,12 +77,12 @@ export class AccessControl {
    * `allConnections` lists the connections that exist now: grants none of them match are dropped
    * first, and "Always Allow All" grants each of them.
    */
-  authorize(conn: SqlToolsConnection, level: Level, sql: string, allConnections: () => Promise<SqlToolsConnection[]>): Promise<boolean> {
+  authorize(conn: SqlToolsConnection, level: Level, action: Action, allConnections: () => Promise<SqlToolsConnection[]>): Promise<boolean> {
     const run = async () => {
       await this.dropStale(await allConnections());
       const access = this.accessOf(conn);
       if (access !== 'none' && covers(access, level)) return true;
-      const request = { connection: conn, level, sql };
+      const request = { connection: conn, level, action };
       const choice = await this.prompt(request);
       this.onDecision(request, choice);
       switch (choice) {

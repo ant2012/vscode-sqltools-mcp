@@ -93,7 +93,7 @@ describe('fallback server', () => {
       result: { protocolVersion: '2025-06-18', capabilities: { tools: {} } },
     });
     expect(respond({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, 'E', '1')).toMatchObject({
-      result: { tools: [{ name: 'list_connections' }, { name: 'run_query' }] },
+      result: { tools: [{ name: 'list_connections' }, { name: 'list_tables' }, { name: 'describe_table' }, { name: 'sample_rows' }, { name: 'run_query' }] },
     });
     expect(respond({ jsonrpc: '2.0', id: 3, method: 'tools/call' }, 'E', '1')).toEqual({
       jsonrpc: '2.0',

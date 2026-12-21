@@ -3,7 +3,7 @@ import * as net from 'node:net';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { listConnections, runQuery, type ToolBackend } from './tools';
+import { describeTable, listConnections, listTables, runQuery, sampleRows, type ToolBackend } from './tools';
 
 /** One MCP server per client connection, with the tools wired to SQLTools. */
 export function createMcpServer(backend: ToolBackend, version: string): McpServer {
@@ -14,11 +14,50 @@ export function createMcpServer(backend: ToolBackend, version: string): McpServe
       title: 'List SQLTools connections',
       description:
         'Lists the database connections configured in SQLTools for this project in VS Code: name, ID, driver, database, server, ' +
-        'and the access agents have now without asking (none, read or write). Pass a name or ID to run_query.',
+        'and the access agents have now without asking (none, read or write). Pass a name or ID to the other tools.',
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
     () => listConnections(backend),
+  );
+  const connection = z.string().describe('Connection name or ID, from list_connections.');
+  const table = z
+    .string()
+    .describe('Table or view name from list_tables: its name, or its qualifiedName when the name is in several schemas.');
+  const askRead = 'Needs read access to the connection, which the user grants in a VS Code dialog; the call waits until the user answers.';
+  server.registerTool(
+    'list_tables',
+    {
+      title: 'List tables',
+      description: `Lists the tables, views and materialized views of a SQLTools connection, as the SQLTools explorer shows them. ${askRead}`,
+      inputSchema: { connection },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (args) => listTables(backend, args),
+  );
+  server.registerTool(
+    'describe_table',
+    {
+      title: 'Describe a table',
+      description: `Lists a table's or view's columns: name, data type, nullability, default, and whether it is part of a primary or foreign key. ${askRead}`,
+      inputSchema: { connection, table },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (args) => describeTable(backend, args),
+  );
+  server.registerTool(
+    'sample_rows',
+    {
+      title: 'Sample rows',
+      description: `Returns the first rows of a table or view, and its total row count. ${askRead}`,
+      inputSchema: {
+        connection,
+        table,
+        limit: z.number().int().min(1).max(500).optional().describe('How many rows, 1 to 500. Default 10.'),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (args) => sampleRows(backend, args),
   );
   server.registerTool(
     'run_query',
@@ -29,7 +68,7 @@ export function createMcpServer(backend: ToolBackend, version: string): McpServe
         '(at most 500 rows each). The user approves access in a VS Code dialog: read access for SQL that only reads ' +
         '(SELECT, WITH, SHOW, EXPLAIN, DESCRIBE), write access for anything else. The call waits until the user answers.',
       inputSchema: {
-        connection: z.string().describe('Connection name or ID, from list_connections.'),
+        connection,
         sql: z.string().describe('The SQL to run. Several statements may be separated by semicolons.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },

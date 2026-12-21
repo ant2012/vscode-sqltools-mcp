@@ -1,8 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_LIMITS, json, listConnections, runQuery, type ToolBackend } from '../../src/tools';
-import type { SqlToolsConnection, SqlToolsResult } from '../../src/sqltools';
+import { DEFAULT_LIMITS, describeTable, findTable, json, listConnections, listTables, runQuery, sampleRows, type ToolBackend } from '../../src/tools';
+import { ItemType, type SqlToolsConnection, type SqlToolsItem, type SqlToolsResult, type TableList } from '../../src/sqltools';
 
 const pg: SqlToolsConnection = { name: 'Local PG', driver: 'PostgreSQL', server: 'localhost', database: 'shop' };
+
+const TABLES: SqlToolsItem[] = [
+  { label: 'customers', type: ItemType.table, schema: 'public', database: 'shop' },
+  { label: 'customers', type: ItemType.table, schema: 'archive', database: 'shop' },
+  { label: 'orders', type: ItemType.table, schema: 'public', database: 'shop' },
+  { label: 'customer_revenue', type: ItemType.view, schema: 'public', database: 'shop' },
+];
+const COLUMNS: SqlToolsItem[] = [
+  { label: 'id', type: ItemType.column, dataType: 'integer', isNullable: false, isPk: true, isFk: false, defaultValue: null },
+  { label: 'name', type: ItemType.column, dataType: 'varchar', detail: 'VARCHAR(100), NOT NULL', isNullable: false, isPk: false, isFk: false },
+];
 
 function backend(results: SqlToolsResult[] | Error | Promise<never> = [], allow = true) {
   const audit: string[] = [];
@@ -13,6 +24,9 @@ function backend(results: SqlToolsResult[] | Error | Promise<never> = [], allow 
       if (results instanceof Error) throw results;
       return results;
     }),
+    listTables: vi.fn(async (): Promise<TableList> => ({ tables: TABLES })),
+    columns: vi.fn(async () => COLUMNS),
+    showRecords: vi.fn(async () => [result({ query: 'SELECT * FROM "public"."customers" LIMIT 2', cols: ['id'], results: [{ id: 1 }, { id: 2 }], total: 5 })]),
     accessOf: () => 'read' as const,
     authorize: vi.fn(async () => allow),
     audit: (line: string) => void audit.push(line),
@@ -44,7 +58,7 @@ describe('run_query', () => {
   it('asks for read access for read-only SQL, runs it and logs it', async () => {
     const { b, audit } = backend([result({ query: 'select 1 as n', cols: ['n'], results: [{ n: 1 }] })]);
     const r = await runQuery(b, { connection: 'Local PG', sql: 'select 1 as n' });
-    expect(b.authorize).toHaveBeenCalledWith(pg, 'read', 'select 1 as n');
+    expect(b.authorize).toHaveBeenCalledWith(pg, 'read', { sql: 'select 1 as n' });
     expect(r.isError).toBeUndefined();
     expect(parse(r)).toEqual([{ query: 'select 1 as n', columns: ['n'], rows: [{ n: 1 }], rowCount: 1 }]);
     expect(audit).toEqual(['RUN read on "Local PG": select 1 as n', 'DONE on "Local PG": 1 rows']);
@@ -53,7 +67,7 @@ describe('run_query', () => {
   it('asks for write access for anything else', async () => {
     const { b } = backend([result({ query: 'delete from t' })]);
     await runQuery(b, { connection: 'Local PG', sql: 'DELETE FROM t' });
-    expect(b.authorize).toHaveBeenCalledWith(pg, 'write', 'DELETE FROM t');
+    expect(b.authorize).toHaveBeenCalledWith(pg, 'write', { sql: 'DELETE FROM t' });
     expect(b.query).toHaveBeenCalled();
   });
 
@@ -120,5 +134,84 @@ describe('run_query', () => {
 describe('json', () => {
   it('handles BigInt and Buffers', () => {
     expect(JSON.parse(json({ a: 10n, b: Buffer.from('abc') }))).toEqual({ a: '10', b: '<3 bytes>' });
+  });
+});
+
+describe('findTable', () => {
+  const mysql: SqlToolsConnection = { name: 'My', driver: 'MySQL', database: 'shop' };
+  const my: SqlToolsItem[] = [
+    { label: 'customers', type: ItemType.table, schema: 'shop', database: 'shop' },
+    { label: 'customers', type: ItemType.table, schema: 'old', database: 'old' },
+  ];
+  it('takes a bare name, preferring the connection\'s database', () => {
+    expect(findTable(my, 'customers', mysql)).toEqual({ table: my[0] });
+    expect(findTable(my, 'old.customers', mysql)).toEqual({ table: my[1] });
+  });
+  it('asks for a qualified name when a bare name is ambiguous, and falls back to any case', () => {
+    expect(findTable(TABLES, 'customers', pg)).toEqual({ error: expect.stringContaining('public.customers, archive.customers') });
+    expect(findTable(TABLES, 'ARCHIVE.Customers', pg)).toEqual({ table: TABLES[1] });
+    expect(findTable(TABLES, 'shop.public.orders', pg)).toEqual({ table: TABLES[2] });
+  });
+  it('says when nothing matches', () => {
+    expect(findTable(TABLES, 'nope', pg)).toEqual({ error: expect.stringContaining('No table or view named "nope"') });
+  });
+});
+
+describe('schema tools', () => {
+  it('list_tables asks for read access and lists tables and views with their schema', async () => {
+    const { b, audit } = backend();
+    const r = parse(await listTables(b, { connection: 'Local PG' }));
+    expect(b.authorize).toHaveBeenCalledWith(pg, 'read', { tool: 'list the tables and views' });
+    expect(r.tables[3]).toEqual({ name: 'customer_revenue', qualifiedName: 'public.customer_revenue', type: 'view', schema: 'public', database: 'shop' });
+    expect(audit).toEqual(['RUN read on "Local PG": list_tables', 'DONE on "Local PG": list_tables']);
+  });
+
+  it('list_tables says when the list was cut', async () => {
+    const { b } = backend();
+    b.listTables.mockResolvedValueOnce({ tables: [], truncated: true });
+    expect(parse(await listTables(b, { connection: 'Local PG' })).truncated).toMatch(/Not every table/);
+  });
+
+  it('describe_table returns the columns of the table the driver listed', async () => {
+    const { b } = backend();
+    const r = parse(await describeTable(b, { connection: 'Local PG', table: 'public.customers' }));
+    expect(b.columns).toHaveBeenCalledWith(pg, TABLES[0]);
+    expect(b.authorize).toHaveBeenCalledWith(pg, 'read', { tool: 'describe the columns of "public.customers"' });
+    expect(r.qualifiedName).toBe('public.customers');
+    expect(r.columns).toEqual([
+      { name: 'id', dataType: 'integer', nullable: false, default: null, primaryKey: true, foreignKey: false },
+      { name: 'name', dataType: 'varchar', detail: 'VARCHAR(100), NOT NULL', nullable: false, default: null, primaryKey: false, foreignKey: false },
+    ]);
+  });
+
+  it('describe_table errors on an unknown table without calling the driver with it', async () => {
+    const { b } = backend();
+    const r = await describeTable(b, { connection: 'Local PG', table: 'x`; DROP TABLE t; --' });
+    expect(r.isError).toBe(true);
+    expect(b.columns).not.toHaveBeenCalled();
+  });
+
+  it('sample_rows returns rows and the total, and keeps the limit within maxRows', async () => {
+    const { b } = backend();
+    const r = parse(await sampleRows(b, { connection: 'Local PG', table: 'orders', limit: 2 }));
+    expect(b.showRecords).toHaveBeenCalledWith(pg, TABLES[2], 2);
+    expect(r).toMatchObject({ qualifiedName: 'public.orders', columns: ['id'], rows: [{ id: 1 }, { id: 2 }], totalRows: 5 });
+    await sampleRows(b, { connection: 'Local PG', table: 'orders', limit: 10_000 });
+    expect(b.showRecords).toHaveBeenLastCalledWith(pg, TABLES[2], DEFAULT_LIMITS.maxRows);
+  });
+
+  it('a denied schema tool never reaches SQLTools', async () => {
+    const { b, audit } = backend([], false);
+    const r = await sampleRows(b, { connection: 'Local PG', table: 'orders' });
+    expect(r.isError).toBe(true);
+    expect(b.listTables).not.toHaveBeenCalled();
+    expect(audit).toEqual(['DENIED read on "Local PG": sample_rows orders (10)']);
+  });
+
+  it('reports SQLTools errors', async () => {
+    const { b } = backend();
+    b.listTables.mockRejectedValueOnce(new Error('boom'));
+    const r = await listTables(b, { connection: 'Local PG' });
+    expect(r).toMatchObject({ isError: true, content: [{ text: 'SQLTools could not list the tables and views on Local PG: boom' }] });
   });
 });
