@@ -120,6 +120,8 @@ suite('Schema through SQLTools (needs the dev MySQL and PostgreSQL; DB_TESTS=1)'
       assert.deepStrictEqual(columns.map((c) => !!c.isFk), [true, true, false, false]);
       const view = await api.sqltools.columns(conn, shop.find((t) => t.label === 'customer_revenue')!);
       assert.deepStrictEqual(view.map((c) => c.label), ['id', 'name', 'country', 'orders', 'revenue']);
+      const [names] = await api.sqltools.query(conn, 'SELECT name FROM customers WHERE id = 5');
+      assert.strictEqual(names.results[0].name, 'Elena García', 'the seed is loaded as UTF-8');
       const [records] = await api.sqltools.showRecords(conn, shop.find((t) => t.label === 'orders')!, 3);
       assert.ok(!records.error, JSON.stringify(records.messages));
       assert.strictEqual(records.results.length, 3);
