@@ -26,7 +26,7 @@ gitGraph
 
 GitHub rulesets (repository Settings → Rules) enforce this, for the owner too:
 
-- **Protect main:** changes only through a squash-merged pull request whose Ubuntu, Windows and VS Code checks pass; no deletion or force-push. The macOS check runs but isn't required, because GitHub sometimes has no free macOS machine for a long time.
+- **Protect main:** changes only through a squash-merged pull request whose Ubuntu, Windows and VS Code checks pass; no deletion or force-push. CI has no macOS job: GitHub often has no free macOS machine, and the unit tests run on the owner's Mac anyway.
 - **Keep release tags:** a `v*` tag can't be moved or deleted.
 - **Only admins create release tags.**
 
