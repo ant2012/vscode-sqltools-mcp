@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
 - Security: SQL that databases read differently, such as `SELECT 1 # 1; DELETE FROM t`, could pass as read-only and run a write with only read access. It now needs write access.
 - Agents outside VS Code now find the window on Windows, where the drive letter's case differed, and in folders opened through a symlink.
