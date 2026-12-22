@@ -95,4 +95,13 @@ describe('manageAccess', () => {
     expect(grants.filter(revoke.mock.calls[0]![0]!)).toEqual([grants[1]]);
     expect(vscode.window.showQuickPick.mock.calls[0]![0].map((i: { label: string }) => i.label)).toEqual(['a', 'b (connection changed, asks again)']);
   });
+
+  it.each([['OK with nothing ticked', []], ['Esc', undefined]])('says that nothing was revoked after %s', async (_name, picks) => {
+    const grant: Grant = { connectionId: 'a', connectionName: 'a', level: 'write', fingerprint: 'f', scope: 'always', grantedAt: '2026-01-01T00:00:00Z' };
+    const revoke = vi.fn<AccessControl['revoke']>(async () => undefined);
+    vscode.window.showQuickPick.mockImplementationOnce(async () => picks);
+    await manageAccess({ grants: () => [grant], revoke } as unknown as AccessControl, async () => new Map([['a', 'f']]));
+    expect(revoke).not.toHaveBeenCalled();
+    expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining('Nothing was revoked'));
+  });
 });

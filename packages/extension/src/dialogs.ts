@@ -155,9 +155,13 @@ export async function manageAccess(access: AccessControl, currentFingerprints: (
       const note = current === undefined ? ' (connection removed)' : current !== g.fingerprint ? ' (connection changed, asks again)' : '';
       return { label: `${g.connectionName}${note}`, description: describeGrant(g), grant: g };
     }),
-    { title: 'Agent access: pick the grants to revoke', canPickMany: true },
+    { title: 'Revoke agent access', placeHolder: 'Tick the grants to remove, then press OK. Unticked grants stay.', canPickMany: true },
   );
-  if (!picks?.length) return;
+  if (!picks?.length) {
+    // Never close silently: the user could think the access is gone.
+    void vscode.window.showWarningMessage('Nothing was revoked, because no grant was ticked. Agents keep the access they had.');
+    return;
+  }
   const key = (g: Grant) => [g.connectionId, g.level, g.scope, g.fingerprint, g.grantedAt].join('\0');
   const revoked = new Set(picks.map((p) => key(p.grant)));
   await access.revoke((g) => revoked.has(key(g)));
