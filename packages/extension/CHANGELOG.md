@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- *Manage Agent Access* says so when nothing was revoked, instead of closing silently, and explains that ticked grants are the ones removed.
+
 ## 0.4.1
 
 - Security: SQL that databases read differently, such as `SELECT 1 # 1; DELETE FROM t`, could pass as read-only and run a write with only read access. It now needs write access.
