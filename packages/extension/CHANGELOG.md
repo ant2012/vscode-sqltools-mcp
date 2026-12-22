@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.2
 
 - *Manage Agent Access* says so when nothing was revoked, instead of closing silently, and explains that ticked grants are the ones removed.
 
