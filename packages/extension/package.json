@@ -2,7 +2,7 @@
   "name": "vscode-sqltools-mcp",
   "displayName": "MCP for SQLTools",
   "description": "Gives Claude Code, Copilot and other AI agents controlled access to your SQLTools connections through an MCP server.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "ant2012",
   "icon": "media/icon.png",
   "galleryBanner": {

@@ -20,7 +20,17 @@ gitGraph
 - **`main`** is the only long-lived branch. It must always build and pass CI.
 - **Feature branches** (`feature/<topic>`, `fix/<topic>`) are short-lived. Each one is merged into `main` through a pull request once CI passes. Pull requests are **squash-merged** (one commit per PR, titled after the PR), and GitHub deletes the branch automatically after the merge. The repository allows only squash merges.
 - There are no `dev` or `release` branches.
-- **Hotfix for an older version:** only when an older release needs a fix that can't wait for the next release from `main`. Cut `release/<major>.<minor>` from that version's tag, fix it there, tag a patch release, and cherry-pick the fix to `main`.
+- **Every release comes from `main`**, fixes included. Older versions get no separate fixes, and the release workflow refuses a tag that isn't on `main`.
+
+### Protection
+
+GitHub rulesets (repository Settings → Rules) enforce this, for the owner too:
+
+- **Protect main:** changes only through a squash-merged pull request whose Ubuntu, Windows and VS Code checks pass; no deletion or force-push. The macOS check runs but isn't required, because GitHub sometimes has no free macOS machine for a long time.
+- **Keep release tags:** a `v*` tag can't be moved or deleted.
+- **Only admins create release tags.**
+
+The required checks are listed by job name, so renaming a job in `ci.yml` means updating the *Protect main* ruleset.
 
 ## Versions
 
@@ -30,13 +40,21 @@ gitGraph
 ## Releasing
 
 1. Make sure `main` is green.
-2. Bump the version in `packages/extension/package.json` and `packages/mcp-shim/package.json`, update the changelog, and merge that through a pull request.
-3. Tag the merge commit on `main` with `v<version>`, for example `v0.4.0`, and push the tag.
+2. Bump both versions with `npm version <version> --no-git-tag-version -w vscode-sqltools-mcp -w sqltools-mcp`, turn the changelog's "Unreleased" heading into `## <version>`, and merge that through a pull request.
+3. Tag the merge commit on `main` with `v<version>`, for example `v0.4.0`, and push the tag. A pushed tag can't be moved, so check that `main` is the commit you want:
+
+   ```bash
+   git switch main && git pull && git tag v0.4.0 && git push origin v0.4.0
+   ```
+
 4. The tag triggers the release workflow, which:
+   - checks that the tag is on `main` and matches both package versions and a changelog section
    - builds and tests everything again
    - publishes the extension to the **VS Code Marketplace** (`vsce publish`) and to **Open VSX** (`ovsx publish`), adding `--pre-release` for odd minors
    - publishes the shim to **npm** as `sqltools-mcp`
    - creates a **GitHub Release** with the `.vsix` attached and the changelog entry as notes
+
+If a step fails, re-run the workflow: it skips the registries that already have the version.
 
 The workflow is `.github/workflows/release.yml`. It needs no secrets: every registry accepts the workflow's GitHub OIDC token.
 
