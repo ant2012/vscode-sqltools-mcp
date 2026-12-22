@@ -1,6 +1,6 @@
 {
   "name": "sqltools-mcp",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Connects AI agents to the SQLTools connections of a running VS Code window, through the MCP for SQLTools extension.",
   "keywords": [
     "mcp",
