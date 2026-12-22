@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { ENV_HOME, ENV_SOCKET } from '@vscode-sqltools-mcp/mcp';
 import { AccessControl, type Grant } from './access';
-import { askInVsCode, manageAccess } from './dialogs';
+import { askInVsCode, manageAccess, registerSqlDocuments } from './dialogs';
 import { ErrorReporter, SENTRY_DSN, parseDsn } from './error-reports';
 import { Instance } from './instance';
 import { createMcpServer, listen } from './mcp-server';
@@ -77,10 +77,21 @@ async function start(context: vscode.ExtensionContext, reporter: ErrorReporter, 
   setApi(sqltoolsApi);
   const sqltools = new SqlToolsBridge(
     sqltoolsApi,
-    (conn) =>
-      Promise.resolve(
-        vscode.window.showInputBox({ prompt: `Password for ${conn.name} (SQLTools)`, password: true, ignoreFocusOut: true }),
-      ),
+    async (conn, signal) => {
+      // Closes the box if the agent cancels the call.
+      const closing = new vscode.CancellationTokenSource();
+      const close = () => closing.cancel();
+      signal?.addEventListener('abort', close, { once: true });
+      try {
+        return await vscode.window.showInputBox(
+          { prompt: `Password for ${conn.name} (SQLTools)`, password: true, ignoreFocusOut: true },
+          closing.token,
+        );
+      } finally {
+        signal?.removeEventListener('abort', close);
+        closing.dispose();
+      }
+    },
     async (extensionId) => {
       const driver = vscode.extensions.getExtension<SqlToolsDriverExports>(extensionId);
       if (!driver) return undefined;
@@ -107,7 +118,7 @@ async function start(context: vscode.ExtensionContext, reporter: ErrorReporter, 
     }),
   );
   const activity = vscode.window.createOutputChannel('SQLTools MCP: Agent Activity', { log: true });
-  context.subscriptions.push(activity);
+  context.subscriptions.push(activity, registerSqlDocuments());
   const answerNames = { deny: 'Deny', once: 'Allow', session: 'Allow for This Session', always: 'Always Allow', 'always-all': 'Always Allow All' } as const;
   access.onDecision = (request, choice) =>
     activity.info(`ASKED ${request.level} on "${request.connection.name}": user chose ${answerNames[choice]}`);
@@ -118,12 +129,13 @@ async function start(context: vscode.ExtensionContext, reporter: ErrorReporter, 
       return connections;
     },
     findConnection: (nameOrId) => sqltools.findConnection(nameOrId),
-    query: (conn, sql) => sqltools.query(conn, sql),
-    listTables: (conn) => sqltools.listTables(conn),
-    columns: (conn, table) => sqltools.columns(conn, table),
-    showRecords: (conn, table, limit) => sqltools.showRecords(conn, table, limit),
+    connect: (conn, options) => sqltools.connect(conn, options),
+    query: (conn, sql, signal) => sqltools.query(conn, sql, signal),
+    listTables: (conn, signal) => sqltools.listTables(conn, undefined, undefined, signal),
+    columns: (conn, table, signal) => sqltools.columns(conn, table, signal),
+    showRecords: (conn, table, limit, signal) => sqltools.showRecords(conn, table, limit, signal),
     accessOf: (conn) => access.accessOf(conn),
-    authorize: (conn, level, action) => access.authorize(conn, level, action, () => sqltools.listConnections()),
+    authorize: (conn, level, action, signal) => access.authorize(conn, level, action, () => sqltools.listConnections(), signal),
     audit: (line) => activity.info(line),
     report: (error, where) => reporter.report(error, where),
   };

@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import type { AccessControl, AccessRequest, Choice, Grant } from './access';
 
 interface Answer extends vscode.MessageItem {
-  choice: Choice;
+  choice: Choice | 'show-sql';
 }
 
 /** The buttons, in order. Deny replaces VS Code's Cancel button: it is also what Esc and closing the dialog do. */
@@ -16,6 +16,8 @@ function answers(request: AccessRequest): Answer[] {
     { title: 'Deny', choice: 'deny', isCloseAffordance: true },
   ];
 }
+
+const SHOW_SQL: Answer = { title: 'Show Full SQL', choice: 'show-sql' };
 
 /** How long a dialog waits for the user before the tool call is denied. */
 export const DIALOG_TIMEOUT_MS = 5 * 60_000;
@@ -32,17 +34,39 @@ export function notifyOutsideVsCode(title: string, message: string): void {
   }
 }
 
-function describe(request: AccessRequest): { message: string; detail: string } {
+/** The longest SQL a dialog shows whole, and how much of a longer one it shows from each end. */
+const MAX_SQL = 2000;
+const SQL_START = 1200;
+const SQL_END = 600;
+
+/**
+ * The SQL as the dialog shows it. Runs of blank lines and spaces are shortened, so they can't
+ * push a statement out of view. SQL that is still too long loses its middle, and says so.
+ */
+export function previewSql(sql: string): { text: string; cut: boolean } {
+  const lines = sql.split(/\r\n|\r|\n/).map((line) => (line.trim() ? line.replace(/[ \t]{9,}/g, '        ') : ''));
+  const text = lines.filter((line, i) => line || lines[i - 1]).join('\n').trim();
+  if (text.length <= MAX_SQL) return { text, cut: false };
+  const hidden = text.length - SQL_START - SQL_END;
+  return {
+    text: `${text.slice(0, SQL_START)}\n\n[… ${hidden} characters are NOT shown here. Choose "${SHOW_SQL.title}" to read them. …]\n\n${text.slice(-SQL_END)}`,
+    cut: true,
+  };
+}
+
+function describe(request: AccessRequest): { message: string; detail: string; cut: boolean } {
   const c = request.connection;
   const where = [c.driver, c.database].filter(Boolean).join(', ');
   const verb = request.level === 'write' ? 'write to' : 'read from';
   let what: string;
+  let cut = false;
   if ('sql' in request.action) {
-    const sql = request.action.sql.length > 2000 ? `${request.action.sql.slice(0, 2000)}…` : request.action.sql;
+    const preview = previewSql(request.action.sql);
+    cut = preview.cut;
     what =
       (request.level === 'write'
         ? 'This SQL may change data or settings. Write access also allows reads.\n\n'
-        : 'This SQL only reads data.\n\n') + sql;
+        : 'This SQL only reads data.\n\n') + preview.text;
   } else {
     what = `The agent wants to ${request.action.tool}.`;
   }
@@ -51,35 +75,67 @@ function describe(request: AccessRequest): { message: string; detail: string } {
     detail:
       what +
       `\n\n"Always Allow All" gives ${request.level} access to every connection this project has now. Connections added later, or changed, will ask again.`,
+    cut,
   };
+}
+
+const SQL_SCHEME = 'sqltools-mcp-sql';
+const shownSql = new Map<string, string>();
+let shownCount = 0;
+
+/** Serves the read-only documents that "Show Full SQL" opens. */
+export function registerSqlDocuments(): vscode.Disposable {
+  return vscode.workspace.registerTextDocumentContentProvider(SQL_SCHEME, {
+    provideTextDocumentContent: (uri) => shownSql.get(uri.path) ?? '',
+  });
+}
+
+async function showSql(sql: string): Promise<void> {
+  const path = `/Agent request ${++shownCount}.sql`;
+  shownSql.set(path, sql);
+  const document = await vscode.workspace.openTextDocument(vscode.Uri.from({ scheme: SQL_SCHEME, path }));
+  await vscode.window.showTextDocument(document, { preview: false });
+}
+
+async function ask(request: AccessRequest): Promise<Choice> {
+  const { message, detail, cut } = describe(request);
+  let picked = await vscode.window.showWarningMessage<Answer>(message, { modal: true, detail }, ...(cut ? [SHOW_SQL] : []), ...answers(request));
+  if (picked?.choice === 'show-sql' && 'sql' in request.action) {
+    await showSql(request.action.sql);
+    // Not modal this time, so the user can scroll through the SQL before answering.
+    picked = await vscode.window.showWarningMessage<Answer>(`${message} The full SQL is open in the editor.`, ...answers(request));
+  }
+  return !picked || picked.choice === 'show-sql' ? 'deny' : picked.choice;
 }
 
 /**
  * The access dialog: a modal VS Code dialog, which the agent can't see or answer.
- * Closing it, or leaving it unanswered for DIALOG_TIMEOUT_MS, denies the call.
+ * Closing it, leaving it unanswered for DIALOG_TIMEOUT_MS, or the agent cancelling the call
+ * denies it. VS Code can't close a dialog from code, so a late answer is ignored, and says so.
  */
-export async function askInVsCode(request: AccessRequest): Promise<Choice> {
-  const { message, detail } = describe(request);
+export async function askInVsCode(request: AccessRequest, signal?: AbortSignal): Promise<Choice> {
   notifyOutsideVsCode('SQLTools MCP', `An agent is asking to ${request.level === 'write' ? 'write to' : 'read from'} "${request.connection.name}". Answer in VS Code.`);
-  let timedOut = false;
-  const answer = vscode.window
-    .showWarningMessage<Answer>(message, { modal: true, detail }, ...answers(request))
-    .then((picked) => {
-      if (timedOut && picked && picked.choice !== 'deny') {
-        void vscode.window.showInformationMessage(
-          'That request had already timed out, so nothing was allowed. Ask the agent to try again.',
-        );
-      }
-      return picked?.choice ?? 'deny';
-    });
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<Choice>((resolve) => {
-    timer = setTimeout(() => {
-      timedOut = true;
-      resolve('deny');
-    }, DIALOG_TIMEOUT_MS);
+  let tooLate: string | undefined;
+  const answer = ask(request).then((choice) => {
+    if (tooLate && choice !== 'deny') void vscode.window.showInformationMessage(tooLate);
+    return choice;
   });
-  return Promise.race([answer, timeout]).finally(() => clearTimeout(timer));
+  let giveUp: (why: string) => void = () => undefined;
+  const gaveUp = new Promise<Choice>((resolve) => {
+    giveUp = (why) => {
+      tooLate = why;
+      resolve('deny');
+    };
+  });
+  const timer = setTimeout(() => giveUp('That request had already timed out, so nothing was allowed. Ask the agent to try again.'), DIALOG_TIMEOUT_MS);
+  const cancel = () => giveUp('The agent had already cancelled that request, so nothing was allowed.');
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    return await Promise.race([answer, gaveUp]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+  }
 }
 
 const describeGrant = (g: Grant) =>

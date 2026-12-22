@@ -1,0 +1,3 @@
+[mcp_servers.sqltools]
+command = "node"
+args = ["packages/mcp-shim/bin/sqltools-mcp.js"]

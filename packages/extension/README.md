@@ -58,6 +58,8 @@ Access is granted per connection, separately for **read** and **write**. A write
 - **Always Allow All:** remembered for every connection the project has now. Connections added later ask again.
 - **Deny** (also Esc)
 
+When the SQL is too long for the dialog, it shows the start and the end, and **Show Full SQL** opens all of it before you answer.
+
 Things to know:
 
 - **A changed connection asks again.** Each grant is tied to the connection's settings. If you change the server, database, user or anything else, the grant no longer applies.
@@ -87,10 +89,10 @@ When the extension or SQLTools fails unexpectedly, the extension sends an error 
 
 - **Sent:** the error type, its message with personal details removed, the stack trace, the tool that failed, the driver, and the versions of the extension, SQLTools, the driver, VS Code and the OS. Like any web service, Sentry sees the address the report comes from: it doesn't store it, but keeps the country and city it looks up from it.
 - **Never sent:** SQL, query results, table names, connection settings, user names, passwords, file paths or IP addresses. Every value in the connection's settings is removed from the message, and so are quoted text, emails, URLs, addresses and paths.
-- **Not reported:** expected outcomes, such as a denied dialog, an unknown table, a SQL error from the database or a query that timed out.
+- **Not reported:** expected outcomes, such as a denied dialog, an unknown table, a SQL error from the database, a password box you closed, or a query that timed out or was cancelled.
 - At most 20 reports per VS Code session, each distinct error once.
 
-Reports follow VS Code's telemetry setting: setting `telemetry.telemetryLevel` to `off` turns them off. To turn off only this extension's reports, set `sqltoolsMcp.errorReports` to `false`.
+Reports follow VS Code's telemetry setting: setting `telemetry.telemetryLevel` to `off` or `crash` turns them off. To turn off only this extension's reports, set `sqltoolsMcp.errorReports` to `false`.
 
 ## Feedback
 

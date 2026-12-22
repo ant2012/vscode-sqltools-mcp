@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Security: SQL that databases read differently, such as `SELECT 1 # 1; DELETE FROM t`, could pass as read-only and run a write with only read access. It now needs write access.
+- Agents outside VS Code now find the window on Windows, where the drive letter's case differed, and in folders opened through a symlink.
+- A write no longer runs after the agent was told it timed out while the password box was open. Typing a password doesn't count toward the 60 seconds.
+- Cancelling a call in the agent, or closing the agent, now stops it: its dialog no longer allows anything.
+- The access dialog says how much of a long query it leaves out, and *Show Full SQL* opens all of it.
+- *Always Allow All* no longer covers a connection added while the dialog was open, or brings back a grant revoked at that moment.
+- `describe_table` and `sample_rows` no longer say a table doesn't exist when the database has too many tables to list.
+- Closing the password box no longer sends an error report.
+
 ## 0.4.0
 
 - Error reports: when the extension or SQLTools fails unexpectedly, an anonymous report goes to the author's Sentry project. It never holds SQL, results or connection details. It follows VS Code's telemetry setting, and `sqltoolsMcp.errorReports` turns it off.

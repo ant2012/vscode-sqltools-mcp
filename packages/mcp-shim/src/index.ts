@@ -3,18 +3,36 @@ import * as path from 'node:path';
 import { ENV_SOCKET, SHIM_PROTOCOL_VERSION, instancesDir, type InstanceInfo } from '@vscode-sqltools-mcp/mcp';
 
 /**
+ * A folder path in the form used to compare folders: absolute, with symlinks resolved, and in
+ * lower case on Windows, where VS Code writes the drive as `c:` and Node usually has `C:`.
+ */
+function comparable(folder: string, platform: NodeJS.Platform): string {
+  const absolute = (platform === 'win32' ? path.win32 : path.posix).resolve(folder);
+  let real = absolute;
+  try {
+    // Another platform's paths, in tests, don't exist here.
+    if (platform === process.platform) real = fs.realpathSync.native(absolute);
+  } catch {
+    // Missing or unreadable: compare the path as written.
+  }
+  return platform === 'win32' ? real.toLowerCase() : real;
+}
+
+/**
  * Picks the VS Code window that has a folder containing `cwd`.
  * A window can have several folders (a multi-root workspace); any of them can match.
  * When matching folders are nested, the window with the deepest one wins.
  */
-export function findInstance(cwd: string, instances: InstanceInfo[]): InstanceInfo | undefined {
-  const target = path.resolve(cwd);
+export function findInstance(cwd: string, instances: InstanceInfo[], platform = process.platform): InstanceInfo | undefined {
+  const sep = platform === 'win32' ? path.win32.sep : path.posix.sep;
+  const target = comparable(cwd, platform);
   let best: InstanceInfo | undefined;
   let bestDepth = -1;
   for (const instance of instances) {
     for (const folder of instance.folders) {
-      const root = path.resolve(folder);
-      const inside = target === root || target.startsWith(root + path.sep);
+      const root = comparable(folder, platform);
+      // A root folder ("/" or "C:\") already ends with the separator.
+      const inside = target === root || target.startsWith(root.endsWith(sep) ? root : root + sep);
       if (inside && root.length > bestDepth) {
         best = instance;
         bestDepth = root.length;

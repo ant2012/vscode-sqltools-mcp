@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AccessControl, type Choice, type Grant, type Prompt } from '../../src/access';
+import { Cancelled } from '../../src/limited';
 import type { SqlToolsConnection } from '../../src/sqltools';
 
 const dev: SqlToolsConnection = { name: 'Dev', driver: 'MySQL', server: 'localhost', database: 'shop' };
@@ -11,7 +12,8 @@ function setup(...answers: Choice[]) {
   const prompt = vi.fn<Prompt>(async () => answers.shift() ?? 'deny');
   const access = new AccessControl(store, 'salt', prompt);
   let connections = [dev, prod];
-  const authorize = (c: SqlToolsConnection, level: 'read' | 'write') => access.authorize(c, level, { sql: 'sql' }, async () => connections);
+  const authorize = (c: SqlToolsConnection, level: 'read' | 'write', signal?: AbortSignal) =>
+    access.authorize(c, level, { sql: 'sql' }, async () => connections, signal);
   return { access, prompt, authorize, stored: () => stored, setConnections: (c: SqlToolsConnection[]) => (connections = c), restart: () => new AccessControl(store, 'salt', prompt) };
 }
 
@@ -19,7 +21,7 @@ describe('AccessControl', () => {
   it('asks when there is no grant, and Deny refuses', async () => {
     const t = setup('deny');
     expect(await t.authorize(dev, 'read')).toBe(false);
-    expect(t.prompt).toHaveBeenCalledWith({ connection: dev, level: 'read', action: { sql: 'sql' } });
+    expect(t.prompt).toHaveBeenCalledWith({ connection: dev, level: 'read', action: { sql: 'sql' } }, undefined);
     expect(t.access.accessOf(dev)).toBe('none');
   });
 
@@ -66,7 +68,7 @@ describe('AccessControl', () => {
     await t.authorize(dev, 'read');
     expect(t.access.accessOf(dev)).toBe('read');
     expect(await t.authorize(dev, 'write')).toBe(true);
-    expect(t.prompt).toHaveBeenLastCalledWith(expect.objectContaining({ level: 'write' }));
+    expect(t.prompt).toHaveBeenLastCalledWith(expect.objectContaining({ level: 'write' }), undefined);
     expect(t.access.accessOf(dev)).toBe('write');
     expect(await t.authorize(dev, 'read')).toBe(true);
     expect(t.prompt).toHaveBeenCalledTimes(2);
@@ -109,6 +111,44 @@ describe('AccessControl', () => {
     t.setConnections([dev, prod, added]);
     expect(t.access.accessOf(added)).toBe('none');
     expect(await t.authorize(added, 'read')).toBe(false);
+  });
+
+  it('Always Allow All leaves out a connection added while the dialog was open', async () => {
+    const t = setup();
+    const added = { name: 'New', driver: 'MySQL', server: 'new', database: 'x' };
+    t.prompt.mockImplementationOnce(async () => {
+      t.setConnections([dev, prod, added]);
+      return 'always-all';
+    });
+    await t.authorize(dev, 'write');
+    expect(t.access.accessOf(prod)).toBe('write');
+    expect(t.access.accessOf(added)).toBe('none');
+  });
+
+  it('a grant revoked while Always Allow All is saved stays revoked', async () => {
+    const t = setup('always', 'always-all');
+    await t.authorize(dev, 'read');
+    const all = t.authorize(prod, 'write');
+    await t.access.revoke((g) => g.level === 'read');
+    await all;
+    expect(t.stored().map((g) => g.level)).toEqual(['write', 'write']);
+  });
+
+  it('grants nothing when the agent cancels, even if the user then allows', async () => {
+    const t = setup();
+    const agent = new AbortController();
+    const decisions: Choice[] = [];
+    t.access.onDecision = (_r, c) => decisions.push(c);
+    t.prompt.mockImplementationOnce(async () => {
+      agent.abort();
+      return 'always-all';
+    });
+    await expect(t.authorize(dev, 'write', agent.signal)).rejects.toThrow(Cancelled);
+    expect(t.access.grants()).toEqual([]);
+    expect(decisions).toEqual([]);
+    // A call cancelled while it waited for another dialog doesn't open one.
+    await expect(t.authorize(dev, 'write', agent.signal)).rejects.toThrow(Cancelled);
+    expect(t.prompt).toHaveBeenCalledTimes(1);
   });
 
   it('asks one dialog at a time, so concurrent calls reuse the answer', async () => {
