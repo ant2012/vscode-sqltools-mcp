@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@vscode-sqltools-mcp/mcp': src('mcp'),
+      vscode: fileURLToPath(new URL('./packages/extension/test/unit/vscode-mock.ts', import.meta.url)),
     },
   },
   test: {

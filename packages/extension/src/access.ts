@@ -1,4 +1,5 @@
 import { connectionFingerprint } from '@vscode-sqltools-mcp/mcp';
+import { throwIfCancelled } from './limited';
 import { connectionId, type SqlToolsConnection } from './sqltools';
 
 export type Level = 'read' | 'write';
@@ -31,8 +32,8 @@ export interface GrantStore {
   set(grants: Grant[]): PromiseLike<void>;
 }
 
-/** Asks the user. Must be something the agent can't answer: a VS Code dialog. */
-export type Prompt = (request: AccessRequest) => Promise<Choice>;
+/** Asks the user. Must be something the agent can't answer: a VS Code dialog. Stops waiting when `signal` aborts. */
+export type Prompt = (request: AccessRequest, signal?: AbortSignal) => Promise<Choice>;
 
 const covers = (granted: Level, needed: Level) => granted === 'write' || needed === 'read';
 
@@ -75,15 +76,25 @@ export class AccessControl {
   /**
    * Whether `level` access to `conn` is allowed, asking the user when no grant covers it.
    * `allConnections` lists the connections that exist now: grants none of them match are dropped
-   * first, and "Always Allow All" grants each of them.
+   * first, and "Always Allow All" grants each of them. Throws Cancelled, granting nothing, when
+   * `signal` aborts before the user answers.
    */
-  authorize(conn: SqlToolsConnection, level: Level, action: Action, allConnections: () => Promise<SqlToolsConnection[]>): Promise<boolean> {
+  authorize(
+    conn: SqlToolsConnection,
+    level: Level,
+    action: Action,
+    allConnections: () => Promise<SqlToolsConnection[]>,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
     const run = async () => {
-      await this.dropStale(await allConnections());
+      const connections = await allConnections();
+      await this.dropStale(connections);
+      throwIfCancelled(signal);
       const access = this.accessOf(conn);
       if (access !== 'none' && covers(access, level)) return true;
       const request = { connection: conn, level, action };
-      const choice = await this.prompt(request);
+      const choice = await this.prompt(request, signal);
+      throwIfCancelled(signal);
       this.onDecision(request, choice);
       switch (choice) {
         case 'deny':
@@ -97,8 +108,8 @@ export class AccessControl {
           await this.store.set([...this.store.get(), this.grant(conn, level, 'always')]);
           return true;
         case 'always-all':
-          // One grant per connection that exists now; a connection added later asks on first use.
-          await this.store.set([...this.store.get(), ...(await allConnections()).map((c) => this.grant(c, level, 'always'))]);
+          // One grant per connection that existed when the dialog opened; one added later asks on first use.
+          await this.store.set([...this.store.get(), ...connections.map((c) => this.grant(c, level, 'always'))]);
           return true;
       }
     };

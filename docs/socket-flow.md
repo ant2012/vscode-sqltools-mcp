@@ -50,7 +50,7 @@ sequenceDiagram
   VS->>Dir: write instances/<id>.json<br/>{folders, socket, pid, protocolVersion}
   Agent->>Script: start "npx -y sqltools-mcp@latest"<br/>(cwd = project folder)
   Script->>Dir: read instances/*.json
-  Script->>Script: pick the window with a folder<br/>that contains cwd (deepest match),<br/>check its protocolVersion
+  Script->>Script: pick the window with a folder<br/>that contains cwd (deepest match,<br/>symlinks resolved),<br/>check its protocolVersion
   Script->>VS: connect to <id>.sock
   Agent->>Script: MCP initialize, tools/list
   Script->>VS: (piped)
@@ -96,7 +96,7 @@ sequenceDiagram
   Script-->>Agent: (piped)
 ```
 
-- If the user denies, or doesn't answer within 5 minutes, the tool returns an error and nothing reaches SQLTools.
+- If the user denies, or doesn't answer within 5 minutes, or the agent cancels the call, the tool returns an error and nothing reaches SQLTools.
 - See "Permissions" below for how grants are kept and when they reset.
 - When VS Code isn't the focused app, a system notification (macOS and Linux) tells a user working in a terminal to switch.
 

@@ -41,4 +41,19 @@ describe('findInstance', () => {
   it('returns nothing for a window with no folders', () => {
     expect(findInstance('/work/app', [instance()])).toBeUndefined();
   });
+
+  it('ignores case on Windows, where VS Code writes the drive letter in lower case', () => {
+    const win = instance('c:\\Work\\app');
+    expect(findInstance('C:\\Work\\app', [win], 'win32')).toBe(win);
+    expect(findInstance('C:\\work\\App\\src', [win], 'win32')).toBe(win);
+    expect(findInstance('C:\\Work\\application', [win], 'win32')).toBeUndefined();
+    expect(findInstance('D:\\Work\\app', [win], 'win32')).toBeUndefined();
+  });
+
+  it('matches a window that has a root folder open', () => {
+    const root = instance('/');
+    expect(findInstance('/work/app', [root], 'linux')).toBe(root);
+    const drive = instance('c:\\');
+    expect(findInstance('C:\\work', [drive], 'win32')).toBe(drive);
+  });
 });

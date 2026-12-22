@@ -1,19 +1,22 @@
 import { isReadOnlySql } from '@vscode-sqltools-mcp/mcp';
 import type { Access, Action, Level } from './access';
 import { connectionStrings, type ReportContext } from './error-reports';
-import { connectionId, ItemType, resultMessages, type SqlToolsConnection, type SqlToolsItem, type SqlToolsResult, type TableList } from './sqltools';
+import { Cancelled, ExpectedError, limited } from './limited';
+import { connectionId, ItemType, resultMessages, type ConnectOptions, type SqlToolsConnection, type SqlToolsItem, type SqlToolsResult, type TableList } from './sqltools';
 
 /** What the tools need: SQLTools (through the bridge), access control and the audit log. */
 export interface ToolBackend {
   listConnections(): Promise<SqlToolsConnection[]>;
   findConnection(nameOrId: string): Promise<SqlToolsConnection | undefined>;
-  query(conn: SqlToolsConnection, sql: string): Promise<SqlToolsResult[]>;
-  listTables(conn: SqlToolsConnection): Promise<TableList>;
-  columns(conn: SqlToolsConnection, table: SqlToolsItem): Promise<SqlToolsItem[]>;
-  showRecords(conn: SqlToolsConnection, table: SqlToolsItem, limit: number): Promise<SqlToolsResult[]>;
+  /** Opens the connection, asking the user for a password if it needs one. */
+  connect(conn: SqlToolsConnection, options: ConnectOptions): Promise<SqlToolsConnection>;
+  query(conn: SqlToolsConnection, sql: string, signal: AbortSignal): Promise<SqlToolsResult[]>;
+  listTables(conn: SqlToolsConnection, signal: AbortSignal): Promise<TableList>;
+  columns(conn: SqlToolsConnection, table: SqlToolsItem, signal: AbortSignal): Promise<SqlToolsItem[]>;
+  showRecords(conn: SqlToolsConnection, table: SqlToolsItem, limit: number, signal: AbortSignal): Promise<SqlToolsResult[]>;
   accessOf(conn: SqlToolsConnection): Access;
-  /** Asks the user in VS Code when no grant covers this access. */
-  authorize(conn: SqlToolsConnection, level: Level, action: Action): Promise<boolean>;
+  /** Asks the user in VS Code when no grant covers this access. Throws Cancelled if `signal` aborts first. */
+  authorize(conn: SqlToolsConnection, level: Level, action: Action, signal?: AbortSignal): Promise<boolean>;
   audit(line: string): void;
   /** Sends an error report for a failure in this extension or SQLTools (not for expected outcomes). */
   report(error: unknown, context: ReportContext): void;
@@ -101,36 +104,39 @@ function fit(statements: Statement[], maxChars: number): Statement[] {
   return out;
 }
 
-/** SQLTools didn't answer in time: usually a slow query, not a bug, so it isn't reported. */
-class QueryTimeout extends Error {}
+const noConnection = (name: string) =>
+  error(`No SQLTools connection named "${name}". Call list_connections to see the available ones.`);
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new QueryTimeout(`no answer from SQLTools after ${ms / 1000} s`)), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+/** Logs a call that threw, reports it unless the outcome is an expected one, and tells the agent. */
+function failed(backend: ToolBackend, conn: SqlToolsConnection, tool: string, action: string, e: unknown): ToolResult {
+  const reason = e instanceof Error ? e.message : String(e);
+  if (e instanceof Cancelled) backend.audit(`CANCELLED by the agent on "${conn.name}": ${tool}. SQL already sent to SQLTools may still finish.`);
+  else backend.audit(`FAILED on "${conn.name}": ${reason}`);
+  if (!(e instanceof ExpectedError)) backend.report(e, reportContext(tool, conn));
+  return error(`SQLTools could not ${action} on ${conn.name}: ${reason}`);
 }
 
-export async function runQuery(backend: ToolBackend, args: { connection: string; sql: string }, limits: Limits = DEFAULT_LIMITS): Promise<ToolResult> {
+export async function runQuery(
+  backend: ToolBackend,
+  args: { connection: string; sql: string },
+  limits: Limits = DEFAULT_LIMITS,
+  signal?: AbortSignal,
+): Promise<ToolResult> {
   const conn = await backend.findConnection(args.connection);
-  if (!conn) {
-    return error(`No SQLTools connection named "${args.connection}". Call list_connections to see the available ones.`);
-  }
+  if (!conn) return noConnection(args.connection);
   const level: Level = isReadOnlySql(args.sql) ? 'read' : 'write';
-  if (!(await backend.authorize(conn, level, { sql: args.sql }))) {
-    backend.audit(`DENIED ${level} on "${conn.name}": ${oneLine(args.sql)}`);
-    return error(`The user did not allow ${level} access to "${conn.name}" for this query.`);
-  }
-  backend.audit(`RUN ${level} on "${conn.name}": ${oneLine(args.sql)}`);
   let results: SqlToolsResult[];
   try {
-    results = await withTimeout(backend.query(conn, args.sql), limits.queryTimeoutMs);
+    if (!(await backend.authorize(conn, level, { sql: args.sql }, signal))) {
+      backend.audit(`DENIED ${level} on "${conn.name}": ${oneLine(args.sql)}`);
+      return error(`The user did not allow ${level} access to "${conn.name}" for this query.`);
+    }
+    backend.audit(`RUN ${level} on "${conn.name}": ${oneLine(args.sql)}`);
+    // Connecting may ask the user for a password, so it doesn't count toward the query's time.
+    const open = await backend.connect(conn, { signal, timeoutMs: limits.queryTimeoutMs });
+    results = await limited(limits.queryTimeoutMs, signal, (s) => backend.query(open, args.sql, s));
   } catch (e) {
-    const reason = e instanceof Error ? e.message : String(e);
-    backend.audit(`FAILED on "${conn.name}": ${reason}`);
-    if (!(e instanceof QueryTimeout)) backend.report(e, reportContext('run_query', conn));
-    return error(`SQLTools could not run the query on ${conn.name}: ${reason}`);
+    return failed(backend, conn, 'run_query', 'run the query', e);
   }
   const statements: Statement[] = results.map((r) => {
     const messages = resultMessages(r);
@@ -148,12 +154,9 @@ export async function runQuery(backend: ToolBackend, args: { connection: string;
   backend.audit(
     `DONE on "${conn.name}": ${statements.map((s) => (s.error ? `error: ${oneLine(s.error)}` : `${s.rowCount} rows`)).join('; ')}`,
   );
-  const failed = statements.length > 0 && statements.every((s) => s.error);
-  return { ...text(fit(statements, limits.maxResultChars)), ...(failed ? { isError: true } : {}) };
+  const allFailed = statements.length > 0 && statements.every((s) => s.error);
+  return { ...text(fit(statements, limits.maxResultChars)), ...(allFailed ? { isError: true } : {}) };
 }
-
-const noConnection = (name: string) =>
-  error(`No SQLTools connection named "${name}". Call list_connections to see the available ones.`);
 
 /**
  * Runs a schema tool: asks for read access, then calls SQLTools with the timeout, writing the
@@ -164,24 +167,23 @@ async function readTool(
   args: { connection: string },
   tool: { name: string; action: string },
   limits: Limits,
-  work: (conn: SqlToolsConnection) => Promise<ToolResult>,
+  signal: AbortSignal | undefined,
+  work: (conn: SqlToolsConnection, signal: AbortSignal) => Promise<ToolResult>,
 ): Promise<ToolResult> {
   const conn = await backend.findConnection(args.connection);
   if (!conn) return noConnection(args.connection);
-  if (!(await backend.authorize(conn, 'read', { tool: tool.action }))) {
-    backend.audit(`DENIED read on "${conn.name}": ${tool.name}`);
-    return error(`The user did not allow read access to "${conn.name}".`);
-  }
-  backend.audit(`RUN read on "${conn.name}": ${tool.name}`);
   try {
-    const result = await withTimeout(work(conn), limits.queryTimeoutMs);
+    if (!(await backend.authorize(conn, 'read', { tool: tool.action }, signal))) {
+      backend.audit(`DENIED read on "${conn.name}": ${tool.name}`);
+      return error(`The user did not allow read access to "${conn.name}".`);
+    }
+    backend.audit(`RUN read on "${conn.name}": ${tool.name}`);
+    const open = await backend.connect(conn, { signal, timeoutMs: limits.queryTimeoutMs });
+    const result = await limited(limits.queryTimeoutMs, signal, (s) => work(open, s));
     backend.audit(`DONE on "${conn.name}": ${tool.name}${result.isError ? ' (error)' : ''}`);
     return result;
   } catch (e) {
-    const reason = e instanceof Error ? e.message : String(e);
-    backend.audit(`FAILED on "${conn.name}": ${reason}`);
-    if (!(e instanceof QueryTimeout)) backend.report(e, reportContext(tool.name.split(' ')[0]!, conn));
-    return error(`SQLTools could not ${tool.action} on ${conn.name}: ${reason}`);
+    return failed(backend, conn, tool.name.split(' ')[0]!, tool.action, e);
   }
 }
 
@@ -217,7 +219,7 @@ const describeItem = (t: SqlToolsItem) => ({
  * never the agent's text, because drivers put table names into SQL without escaping them.
  */
 export function findTable(
-  tables: SqlToolsItem[],
+  { tables, truncated }: TableList,
   name: string,
   conn: SqlToolsConnection,
 ): { table: SqlToolsItem } | { error: string } {
@@ -232,6 +234,11 @@ export function findTable(
     if (inDefault.length) found = inDefault;
   }
   const [table] = found;
+  if (!table && truncated) {
+    return {
+      error: `"${name}" is not among the first ${tables.length} tables of ${conn.name}, and the database has more than this tool can list. It may still exist: use run_query to read it or the database's catalog.`,
+    };
+  }
   if (!table) return { error: `No table or view named "${name}" on ${conn.name}. Call list_tables to see them.` };
   if (found.length > 1) {
     return { error: `"${name}" matches several tables on ${conn.name}: ${found.map(qualifiedName).join(', ')}. Pass one of these names.` };
@@ -239,9 +246,9 @@ export function findTable(
   return { table };
 }
 
-export async function listTables(backend: ToolBackend, args: { connection: string }, limits: Limits = DEFAULT_LIMITS): Promise<ToolResult> {
-  return readTool(backend, args, { name: 'list_tables', action: 'list the tables and views' }, limits, async (conn) => {
-    const { tables, truncated } = await backend.listTables(conn);
+export async function listTables(backend: ToolBackend, args: { connection: string }, limits: Limits = DEFAULT_LIMITS, signal?: AbortSignal): Promise<ToolResult> {
+  return readTool(backend, args, { name: 'list_tables', action: 'list the tables and views' }, limits, signal, async (conn, s) => {
+    const { tables, truncated } = await backend.listTables(conn, s);
     return text({
       tables: tables.map(describeItem),
       ...(truncated ? { truncated: 'Not every table is listed: the database has too many. Use run_query on its catalog to see the rest.' } : {}),
@@ -253,12 +260,13 @@ export async function describeTable(
   backend: ToolBackend,
   args: { connection: string; table: string },
   limits: Limits = DEFAULT_LIMITS,
+  signal?: AbortSignal,
 ): Promise<ToolResult> {
   const action = `describe the columns of "${args.table}"`;
-  return readTool(backend, args, { name: `describe_table ${args.table}`, action }, limits, async (conn) => {
-    const found = findTable((await backend.listTables(conn)).tables, args.table, conn);
+  return readTool(backend, args, { name: `describe_table ${args.table}`, action }, limits, signal, async (conn, s) => {
+    const found = findTable(await backend.listTables(conn, s), args.table, conn);
     if ('error' in found) return error(found.error);
-    const columns = await backend.columns(conn, found.table);
+    const columns = await backend.columns(conn, found.table, s);
     return text({
       ...describeItem(found.table),
       columns: columns.map((c) => ({
@@ -278,13 +286,14 @@ export async function sampleRows(
   backend: ToolBackend,
   args: { connection: string; table: string; limit?: number },
   limits: Limits = DEFAULT_LIMITS,
+  signal?: AbortSignal,
 ): Promise<ToolResult> {
   const limit = Math.max(1, Math.min(args.limit ?? 10, limits.maxRows));
   const action = `read the first ${limit} rows of "${args.table}"`;
-  return readTool(backend, args, { name: `sample_rows ${args.table} (${limit})`, action }, limits, async (conn) => {
-    const found = findTable((await backend.listTables(conn)).tables, args.table, conn);
+  return readTool(backend, args, { name: `sample_rows ${args.table} (${limit})`, action }, limits, signal, async (conn, s) => {
+    const found = findTable(await backend.listTables(conn, s), args.table, conn);
     if ('error' in found) return error(found.error);
-    const [result] = await backend.showRecords(conn, found.table, limit);
+    const [result] = await backend.showRecords(conn, found.table, limit, s);
     if (!result || result.error) return error(resultMessages(result ?? ({} as SqlToolsResult)).join('\n') || 'SQLTools returned no rows.');
     const [statement] = fit(
       [{ query: result.query, columns: result.cols ?? [], rows: (result.results ?? []).slice(0, limit), rowCount: result.total ?? result.results?.length ?? 0 }],

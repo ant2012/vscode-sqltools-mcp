@@ -221,6 +221,37 @@ suite('MCP over the socket, through the pipe script', () => {
     assert.deepStrictEqual(asked.map((a) => a.level), ['write']);
   });
 
+  test('run_query asks for write access for a statement hidden behind another dialect', async () => {
+    await api.access.revoke();
+    const asked = answer('deny');
+    const { isError } = await call('run_query', { connection: 'Dev PostgreSQL', sql: 'SELECT 1 # 1; DELETE FROM customers' });
+    assert.ok(isError);
+    assert.deepStrictEqual(asked.map((a) => a.level), ['write']);
+  });
+
+  test('a call the agent cancels grants nothing, even if the user allows it later', async () => {
+    await api.access.revoke();
+    let allow: () => void = () => undefined;
+    const cancelled = new Promise<void>((resolve) => {
+      api.access.prompt = (_request, signal) =>
+        new Promise((r) => {
+          allow = () => r('always');
+          signal!.addEventListener('abort', () => resolve());
+          agent.abort();
+        });
+    });
+    // The SDK never cancels request 0, but this client has already sent others.
+    const agent = new AbortController();
+    const running = client.callTool({ name: 'run_query', arguments: { connection: 'Dev PostgreSQL', sql: 'DELETE FROM customers' } }, undefined, { signal: agent.signal });
+    await assert.rejects(running);
+    await cancelled;
+    allow();
+    // The next call waits for the cancelled one to finish.
+    answer('deny');
+    await call('run_query', { connection: 'Dev PostgreSQL', sql: 'SELECT 1' });
+    assert.deepStrictEqual(api.access.grants(), []);
+  });
+
   test('"Always" is remembered and shown by list_connections', async () => {
     await api.access.revoke();
     answer('always');

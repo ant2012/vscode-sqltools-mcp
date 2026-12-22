@@ -14,12 +14,17 @@ concurrency:
 
 jobs:
   build:
-    name: Build, lint, test (Node ${{ matrix.node }})
-    runs-on: ubuntu-latest
+    name: Build, lint, test (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         node: [22, 24]
+        include:
+          # Paths, sockets and named pipes differ per system.
+          - { os: windows-latest, node: 22 }
+          - { os: macos-latest, node: 22 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

@@ -9,6 +9,8 @@
  * installed, and never opens SQLTools' results view.
  */
 
+import { ExpectedError, limited, throwIfCancelled } from './limited';
+
 export const SQLTOOLS_EXTENSION_ID = 'mtxr.sqltools';
 
 const Requests = {
@@ -119,14 +121,25 @@ export function resultMessages(result: SqlToolsResult): string[] {
   return (result.messages ?? []).map((m) => (typeof m === 'string' ? m : m.message));
 }
 
+export interface ConnectOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
 export class SqlToolsBridge {
   constructor(
     private readonly api: SqlToolsApi,
     /** Asks the user for a password when a connection has askForPassword and none is cached. */
-    private readonly askPassword: (conn: SqlToolsConnection) => Promise<string | undefined>,
+    private readonly askPassword: (conn: SqlToolsConnection, signal?: AbortSignal) => Promise<string | undefined>,
     /** The driver extension's exports, for its resolveConnection hook. */
     private readonly driverExports: (extensionId: string) => Promise<SqlToolsDriverExports | undefined> = async () => undefined,
   ) {}
+
+  /** Sends a request to SQLTools, unless the call it is for was cancelled or timed out. */
+  private async send<R>(method: string, params: unknown, signal?: AbortSignal): Promise<R> {
+    signal?.throwIfAborted();
+    return this.api.client.sendRequest<R>(method, params);
+  }
 
   /** Runs the driver's resolveConnection hook, as SQLTools does before it connects. */
   private async resolve(conn: SqlToolsConnection): Promise<SqlToolsConnection> {
@@ -148,28 +161,33 @@ export class SqlToolsBridge {
     return all.find((c) => connectionId(c) === nameOrId) ?? all.find((c) => c.name === nameOrId);
   }
 
-  /** Opens the connection in SQLTools if it isn't open yet, and returns it with its ID. */
-  async connect(conn: SqlToolsConnection): Promise<SqlToolsConnection> {
+  /**
+   * Opens the connection in SQLTools if it isn't open yet, and returns it with its ID.
+   * `timeoutMs` limits how long SQLTools may take to connect, not how long the user may take to
+   * give a password.
+   */
+  async connect(conn: SqlToolsConnection, { signal, timeoutMs = 60_000 }: ConnectOptions = {}): Promise<SqlToolsConnection> {
     if (conn.isConnected) return { ...conn, id: connectionId(conn) };
     const withId = { ...(await this.resolve(conn)), id: connectionId(conn) };
+    throwIfCancelled(signal);
     let password: string | undefined;
     if (conn.askForPassword) {
       password =
         (await this.api.client.sendRequest<string | undefined>(Requests.getPassword, { conn: withId })) ||
-        (await this.askPassword(withId));
-      if (password === undefined) throw new Error(`No password given for ${conn.name}.`);
+        (await this.askPassword(withId, signal));
+      throwIfCancelled(signal);
+      if (password === undefined) throw new ExpectedError(`No password given for ${conn.name}.`);
     }
-    const connected = await this.api.client.sendRequest<SqlToolsConnection | undefined>(Requests.connect, {
-      conn: withId,
-      password,
-    });
+    const connected = await limited(timeoutMs, signal, (s) =>
+      this.send<SqlToolsConnection | undefined>(Requests.connect, { conn: withId, password }, s),
+    );
     if (!connected) throw new Error(`SQLTools could not connect to ${conn.name}.`);
-    return { ...connected, id: connectionId(connected) };
+    return { ...connected, id: connectionId(connected), isConnected: true };
   }
 
   /** The children of an explorer tree item, as the SQLTools explorer gets them. */
-  private async children(conn: SqlToolsConnection, item: SqlToolsItem, parent?: SqlToolsItem): Promise<SqlToolsItem[]> {
-    return (await this.api.client.sendRequest<SqlToolsItem[]>(Requests.getChildren, { conn, item, parent })) ?? [];
+  private async children(conn: SqlToolsConnection, item: SqlToolsItem, parent?: SqlToolsItem, signal?: AbortSignal): Promise<SqlToolsItem[]> {
+    return (await this.send<SqlToolsItem[]>(Requests.getChildren, { conn, item, parent }, signal)) ?? [];
   }
 
   /**
@@ -177,8 +195,8 @@ export class SqlToolsBridge {
    * from the connection through databases, schemas and their Tables and Views groups. Stops at
    * `maxTables` tables or `maxRequests` requests to the driver.
    */
-  async listTables(conn: SqlToolsConnection, maxTables = 1000, maxRequests = 300): Promise<TableList> {
-    const connected = await this.connect(conn);
+  async listTables(conn: SqlToolsConnection, maxTables = 1000, maxRequests = 300, signal?: AbortSignal): Promise<TableList> {
+    const connected = await this.connect(conn, { signal });
     const root: SqlToolsItem = { label: conn.name, type: ItemType.connectedConnection, database: conn.database, schema: '' };
     const queue: { item: SqlToolsItem; parent?: SqlToolsItem }[] = [{ item: root }];
     const tables: SqlToolsItem[] = [];
@@ -187,7 +205,7 @@ export class SqlToolsBridge {
       if (tables.length >= maxTables || requests >= maxRequests) return { tables: tables.slice(0, maxTables), truncated: true };
       const { item, parent } = queue.shift()!;
       requests++;
-      for (const child of await this.children(connected, item, parent)) {
+      for (const child of await this.children(connected, item, parent, signal)) {
         if (TABLE_TYPES.includes(child.type)) tables.push(child);
         else if (WALK_TYPES.includes(child.type) || (child.type === ItemType.group && WALK_GROUPS.includes(child.childType ?? ''))) {
           queue.push({ item: child, parent: item });
@@ -198,11 +216,11 @@ export class SqlToolsBridge {
   }
 
   /** A table's columns, once each, from its Columns group in the explorer (or its own children, for drivers without one). */
-  async columns(conn: SqlToolsConnection, table: SqlToolsItem): Promise<SqlToolsItem[]> {
-    const connected = await this.connect(conn);
+  async columns(conn: SqlToolsConnection, table: SqlToolsItem, signal?: AbortSignal): Promise<SqlToolsItem[]> {
+    const connected = await this.connect(conn, { signal });
     const group: SqlToolsItem = { label: 'Columns', type: ItemType.group, childType: ItemType.column };
-    let columns = (await this.children(connected, group, table)).filter((c) => c.type === ItemType.column);
-    if (!columns.length) columns = (await this.children(connected, table)).filter((c) => c.type === ItemType.column);
+    let columns = (await this.children(connected, group, table, signal)).filter((c) => c.type === ItemType.column);
+    if (!columns.length) columns = (await this.children(connected, table, undefined, signal)).filter((c) => c.type === ItemType.column);
     // Drivers join the key usage table, so a column in a primary and a foreign key comes twice.
     const merged = new Map<string, SqlToolsItem>();
     for (const c of columns) {
@@ -213,13 +231,19 @@ export class SqlToolsBridge {
   }
 
   /** The first `limit` rows of a table, with the driver's own query (SQLTools' Show Table Records). */
-  async showRecords(conn: SqlToolsConnection, table: SqlToolsItem, limit: number): Promise<SqlToolsResult[]> {
-    return this.run(conn, 'showRecords', (requestId) => [table, { pageSize: limit, page: 0, requestId }]);
+  async showRecords(conn: SqlToolsConnection, table: SqlToolsItem, limit: number, signal?: AbortSignal): Promise<SqlToolsResult[]> {
+    return this.run(conn, 'showRecords', (requestId) => [table, { pageSize: limit, page: 0, requestId }], signal);
   }
 
   /** Runs a SQLTools connection command, then releases the results SQLTools keeps for its results view. */
-  private async run(conn: SqlToolsConnection, command: string, args: (requestId: string) => unknown[]): Promise<SqlToolsResult[]> {
-    const connected = await this.connect(conn);
+  private async run(
+    conn: SqlToolsConnection,
+    command: string,
+    args: (requestId: string) => unknown[],
+    signal?: AbortSignal,
+  ): Promise<SqlToolsResult[]> {
+    const connected = await this.connect(conn, { signal });
+    signal?.throwIfAborted();
     const requestId = `sqltools-mcp:${Date.now()}:${Math.random().toString(36).slice(2)}`;
     try {
       return await this.api.client.sendRequest<SqlToolsResult[]>(Requests.runCommand, { conn: connected, command, args: args(requestId) });
@@ -231,7 +255,7 @@ export class SqlToolsBridge {
   }
 
   /** Runs SQL through the connection's SQLTools driver and returns every result set. */
-  async query(conn: SqlToolsConnection, sql: string): Promise<SqlToolsResult[]> {
-    return this.run(conn, 'query', (requestId) => [sql, { requestId, throwIfError: false }]);
+  async query(conn: SqlToolsConnection, sql: string, signal?: AbortSignal): Promise<SqlToolsResult[]> {
+    return this.run(conn, 'query', (requestId) => [sql, { requestId, throwIfError: false }], signal);
   }
 }

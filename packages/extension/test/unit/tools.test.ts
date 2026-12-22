@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_LIMITS, describeTable, findTable, nullable, json, listConnections, listTables, runQuery, sampleRows, type ToolBackend } from '../../src/tools';
-import { ItemType, type SqlToolsConnection, type SqlToolsItem, type SqlToolsResult, type TableList } from '../../src/sqltools';
+import { ExpectedError } from '../../src/limited';
+import { ItemType, SqlToolsBridge, type SqlToolsApi, type SqlToolsConnection, type SqlToolsItem, type SqlToolsResult, type TableList } from '../../src/sqltools';
 
 const pg: SqlToolsConnection = { name: 'Local PG', driver: 'PostgreSQL', server: 'localhost', database: 'shop' };
 
@@ -20,6 +21,7 @@ function backend(results: SqlToolsResult[] | Error | Promise<never> = [], allow 
   const b = {
     listConnections: async () => [pg],
     findConnection: async (n: string) => (n === 'Local PG' ? pg : undefined),
+    connect: vi.fn(async (c: SqlToolsConnection) => c),
     query: vi.fn(async () => {
       if (results instanceof Error) throw results;
       return results;
@@ -59,7 +61,7 @@ describe('run_query', () => {
   it('asks for read access for read-only SQL, runs it and logs it', async () => {
     const { b, audit } = backend([result({ query: 'select 1 as n', cols: ['n'], results: [{ n: 1 }] })]);
     const r = await runQuery(b, { connection: 'Local PG', sql: 'select 1 as n' });
-    expect(b.authorize).toHaveBeenCalledWith(pg, 'read', { sql: 'select 1 as n' });
+    expect(b.authorize).toHaveBeenCalledWith(pg, 'read', { sql: 'select 1 as n' }, undefined);
     expect(r.isError).toBeUndefined();
     expect(parse(r)).toEqual([{ query: 'select 1 as n', columns: ['n'], rows: [{ n: 1 }], rowCount: 1 }]);
     expect(audit).toEqual(['RUN read on "Local PG": select 1 as n', 'DONE on "Local PG": 1 rows']);
@@ -68,7 +70,7 @@ describe('run_query', () => {
   it('asks for write access for anything else', async () => {
     const { b } = backend([result({ query: 'delete from t' })]);
     await runQuery(b, { connection: 'Local PG', sql: 'DELETE FROM t' });
-    expect(b.authorize).toHaveBeenCalledWith(pg, 'write', { sql: 'DELETE FROM t' });
+    expect(b.authorize).toHaveBeenCalledWith(pg, 'write', { sql: 'DELETE FROM t' }, undefined);
     expect(b.query).toHaveBeenCalled();
   });
 
@@ -146,16 +148,19 @@ describe('findTable', () => {
     { label: 'customers', type: ItemType.table, schema: 'old', database: 'old' },
   ];
   it('takes a bare name, preferring the connection\'s database', () => {
-    expect(findTable(my, 'customers', mysql)).toEqual({ table: my[0] });
-    expect(findTable(my, 'old.customers', mysql)).toEqual({ table: my[1] });
+    expect(findTable({ tables: my }, 'customers', mysql)).toEqual({ table: my[0] });
+    expect(findTable({ tables: my }, 'old.customers', mysql)).toEqual({ table: my[1] });
   });
   it('asks for a qualified name when a bare name is ambiguous, and falls back to any case', () => {
-    expect(findTable(TABLES, 'customers', pg)).toEqual({ error: expect.stringContaining('public.customers, archive.customers') });
-    expect(findTable(TABLES, 'ARCHIVE.Customers', pg)).toEqual({ table: TABLES[1] });
-    expect(findTable(TABLES, 'shop.public.orders', pg)).toEqual({ table: TABLES[2] });
+    expect(findTable({ tables: TABLES }, 'customers', pg)).toEqual({ error: expect.stringContaining('public.customers, archive.customers') });
+    expect(findTable({ tables: TABLES }, 'ARCHIVE.Customers', pg)).toEqual({ table: TABLES[1] });
+    expect(findTable({ tables: TABLES }, 'shop.public.orders', pg)).toEqual({ table: TABLES[2] });
   });
   it('says when nothing matches', () => {
-    expect(findTable(TABLES, 'nope', pg)).toEqual({ error: expect.stringContaining('No table or view named "nope"') });
+    expect(findTable({ tables: TABLES }, 'nope', pg)).toEqual({ error: expect.stringContaining('No table or view named "nope"') });
+  });
+  it('does not claim a table is missing when the list was cut', () => {
+    expect(findTable({ tables: TABLES, truncated: true }, 'nope', pg)).toEqual({ error: expect.stringContaining('It may still exist') });
   });
 });
 
@@ -163,7 +168,7 @@ describe('schema tools', () => {
   it('list_tables asks for read access and lists tables and views with their schema', async () => {
     const { b, audit } = backend();
     const r = parse(await listTables(b, { connection: 'Local PG' }));
-    expect(b.authorize).toHaveBeenCalledWith(pg, 'read', { tool: 'list the tables and views' });
+    expect(b.authorize).toHaveBeenCalledWith(pg, 'read', { tool: 'list the tables and views' }, undefined);
     expect(r.tables[3]).toEqual({ name: 'customer_revenue', qualifiedName: 'public.customer_revenue', type: 'view', schema: 'public', database: 'shop' });
     expect(audit).toEqual(['RUN read on "Local PG": list_tables', 'DONE on "Local PG": list_tables']);
   });
@@ -177,8 +182,8 @@ describe('schema tools', () => {
   it('describe_table returns the columns of the table the driver listed', async () => {
     const { b } = backend();
     const r = parse(await describeTable(b, { connection: 'Local PG', table: 'public.customers' }));
-    expect(b.columns).toHaveBeenCalledWith(pg, TABLES[0]);
-    expect(b.authorize).toHaveBeenCalledWith(pg, 'read', { tool: 'describe the columns of "public.customers"' });
+    expect(b.columns).toHaveBeenCalledWith(pg, TABLES[0], expect.any(AbortSignal));
+    expect(b.authorize).toHaveBeenCalledWith(pg, 'read', { tool: 'describe the columns of "public.customers"' }, undefined);
     expect(r.qualifiedName).toBe('public.customers');
     expect(r.columns).toEqual([
       { name: 'id', dataType: 'integer', nullable: false, default: null, primaryKey: true, foreignKey: false },
@@ -196,10 +201,10 @@ describe('schema tools', () => {
   it('sample_rows returns rows and the total, and keeps the limit within maxRows', async () => {
     const { b } = backend();
     const r = parse(await sampleRows(b, { connection: 'Local PG', table: 'orders', limit: 2 }));
-    expect(b.showRecords).toHaveBeenCalledWith(pg, TABLES[2], 2);
+    expect(b.showRecords).toHaveBeenCalledWith(pg, TABLES[2], 2, expect.any(AbortSignal));
     expect(r).toMatchObject({ qualifiedName: 'public.orders', columns: ['id'], rows: [{ id: 1 }, { id: 2 }], totalRows: 5 });
     await sampleRows(b, { connection: 'Local PG', table: 'orders', limit: 10_000 });
-    expect(b.showRecords).toHaveBeenLastCalledWith(pg, TABLES[2], DEFAULT_LIMITS.maxRows);
+    expect(b.showRecords).toHaveBeenLastCalledWith(pg, TABLES[2], DEFAULT_LIMITS.maxRows, expect.any(AbortSignal));
   });
 
   it('a denied schema tool never reaches SQLTools', async () => {
@@ -251,5 +256,62 @@ describe('error reports', () => {
     await describeTable(b, { connection: 'Local PG', table: 'nope' });
     expect(denied.b.report).not.toHaveBeenCalled();
     expect(b.report).not.toHaveBeenCalled();
+  });
+});
+
+describe('time limit and cancelling', () => {
+  const locked: SqlToolsConnection = { ...pg, askForPassword: true };
+
+  /** The real bridge over a fake SQLTools, so these tests see what would reach the database. */
+  function withBridge(askPassword: () => Promise<string | undefined>) {
+    const sent: unknown[] = [];
+    const api = {
+      client: {
+        sendRequest: async (method: string, params: { args: unknown[] }) => {
+          if (method === 'connection/ConnectRequest') return { ...locked };
+          if (method !== 'connection/RunCommandRequest') return undefined;
+          sent.push(params.args[0]);
+          return [];
+        },
+      },
+    } as unknown as SqlToolsApi;
+    const bridge = new SqlToolsBridge(api, askPassword);
+    const { b, audit } = backend();
+    const real: ToolBackend = { ...b, findConnection: async () => locked, connect: (c, o) => bridge.connect(c, o), query: (c, sql, s) => bridge.query(c, sql, s) };
+    return { real, audit, sent, report: b.report };
+  }
+  const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('gives the user more time for the password than SQLTools has for the query', async () => {
+    const t = withBridge(async () => (await later(60), 'secret'));
+    const r = await runQuery(t.real, { connection: 'Local PG', sql: 'DELETE FROM t' }, { ...DEFAULT_LIMITS, queryTimeoutMs: 20 });
+    expect(r.isError).toBeUndefined();
+    expect(t.sent).toEqual(['DELETE FROM t']);
+  });
+
+  it('runs nothing when the agent cancels while the password box is open', async () => {
+    const agent = new AbortController();
+    const t = withBridge(async () => (agent.abort(), 'secret'));
+    const r = await runQuery(t.real, { connection: 'Local PG', sql: 'DELETE FROM t' }, DEFAULT_LIMITS, agent.signal);
+    expect(r.isError).toBe(true);
+    expect(t.sent).toEqual([]);
+    expect(t.audit.at(-1)).toMatch(/CANCELLED/);
+    expect(t.report).not.toHaveBeenCalled();
+  });
+
+  it('does not report a password box the user closed', async () => {
+    const t = withBridge(async () => undefined);
+    const r = await runQuery(t.real, { connection: 'Local PG', sql: 'SELECT 1' });
+    expect(r.content[0].text).toMatch(/No password given/);
+    expect(t.report).not.toHaveBeenCalled();
+  });
+
+  it('stops a schema tool before its next request after the timeout', async () => {
+    const { b } = backend();
+    let signal: AbortSignal | undefined;
+    b.listTables.mockImplementationOnce(((_c: unknown, s: AbortSignal) => ((signal = s), new Promise(() => undefined))) as never);
+    const r = await listTables(b, { connection: 'Local PG' }, { ...DEFAULT_LIMITS, queryTimeoutMs: 20 });
+    expect(r.isError).toBe(true);
+    expect(signal?.reason).toBeInstanceOf(ExpectedError);
   });
 });

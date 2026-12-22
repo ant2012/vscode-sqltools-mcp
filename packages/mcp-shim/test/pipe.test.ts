@@ -80,6 +80,18 @@ describe('resolveTarget', () => {
     expect('error' in t && t.error).toMatch(/No VS Code window/);
   });
 
+  // Creating symlinks needs extra rights on Windows.
+  it.skipIf(process.platform === 'win32')('finds a window through a symlink on either side', () => {
+    const real = path.join(home, 'real');
+    const link = path.join(home, 'link');
+    fs.mkdirSync(path.join(real, 'src'), { recursive: true });
+    fs.symlinkSync(real, link);
+    const openedByLink = writeInstance('link', { folders: [link] });
+    expect(resolveTarget(path.join(real, 'src'), env, [openedByLink])).toEqual({ socketPath: openedByLink.socketPath });
+    const openedByRealPath = writeInstance('real', { folders: [real] });
+    expect(resolveTarget(path.join(link, 'src'), env, [openedByRealPath])).toEqual({ socketPath: openedByRealPath.socketPath });
+  });
+
   it('refuses a window with another protocol version', () => {
     const info = writeInstance('old', { folders: ['/work/app'], protocolVersion: SHIM_PROTOCOL_VERSION + 1 });
     const t = resolveTarget('/work/app/src', env, [info]);
