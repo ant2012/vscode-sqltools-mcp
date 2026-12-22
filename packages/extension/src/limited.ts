@@ -4,6 +4,9 @@
  */
 export class ExpectedError extends Error {}
 
+/** SQLTools didn't answer in time: usually a slow query, not a bug. */
+export class TimedOut extends ExpectedError {}
+
 /** The agent cancelled the call or disconnected. */
 export class Cancelled extends ExpectedError {
   constructor() {
@@ -28,7 +31,7 @@ export async function limited<T>(ms: number, signal: AbortSignal | undefined, wo
   });
   const cancel = () => stop.abort(new Cancelled());
   signal?.addEventListener('abort', cancel, { once: true });
-  const timer = setTimeout(() => stop.abort(new ExpectedError(`no answer from SQLTools after ${ms / 1000} s`)), ms);
+  const timer = setTimeout(() => stop.abort(new TimedOut(`no answer from SQLTools after ${ms / 1000} s`)), ms);
   try {
     return await Promise.race([work(stop.signal), stopped]);
   } finally {

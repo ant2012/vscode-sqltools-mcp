@@ -1,7 +1,8 @@
 import { isReadOnlySql } from '@vscode-sqltools-mcp/mcp';
 import type { Access, Action, Level } from './access';
 import { connectionStrings, type ReportContext } from './error-reports';
-import { Cancelled, ExpectedError, limited } from './limited';
+import { clip, fit, json, type Statement } from './fit';
+import { Cancelled, ExpectedError, TimedOut, limited } from './limited';
 import { connectionId, ItemType, resultMessages, type ConnectOptions, type SqlToolsConnection, type SqlToolsItem, type SqlToolsResult, type TableList } from './sqltools';
 
 /** What the tools need: SQLTools (through the bridge), access control and the audit log. */
@@ -50,21 +51,6 @@ export const DEFAULT_LIMITS: Limits = { maxRows: 500, maxResultChars: 1_000_000,
 const text = (value: unknown): ToolResult => ({ content: [{ type: 'text', text: json(value) }] });
 const error = (message: string): ToolResult => ({ content: [{ type: 'text', text: message }], isError: true });
 
-/** JSON that survives the values database drivers return (BigInt, Buffer, Date). */
-export function json(value: unknown): string {
-  return JSON.stringify(
-    value,
-    (_key, v: unknown) => {
-      if (typeof v === 'bigint') return v.toString();
-      if (v && typeof v === 'object' && (v as { type?: unknown }).type === 'Buffer' && Array.isArray((v as { data?: unknown }).data)) {
-        return `<${(v as { data: unknown[] }).data.length} bytes>`;
-      }
-      return v;
-    },
-    2,
-  );
-}
-
 const oneLine = (sql: string) => sql.replace(/\s+/g, ' ').trim();
 
 export async function listConnections(backend: ToolBackend): Promise<ToolResult> {
@@ -81,40 +67,23 @@ export async function listConnections(backend: ToolBackend): Promise<ToolResult>
   );
 }
 
-interface Statement {
-  query: string;
-  columns?: string[];
-  rows?: Record<string, unknown>[];
-  rowCount?: number;
-  truncated?: string;
-  messages?: string[];
-  error?: string;
-}
-
-/** Cuts rows until the JSON fits in `maxChars`, halving each statement's rows each round. */
-function fit(statements: Statement[], maxChars: number): Statement[] {
-  let out = statements;
-  while (json(out).length > maxChars && out.some((s) => (s.rows?.length ?? 0) > 0)) {
-    out = out.map((s) =>
-      s.rows?.length
-        ? { ...s, rows: s.rows.slice(0, Math.floor(s.rows.length / 2)), truncated: 'Rows were cut to keep the result small. Narrow the query to see more.' }
-        : s,
-    );
-  }
-  return out;
-}
-
 const noConnection = (name: string) =>
   error(`No SQLTools connection named "${name}". Call list_connections to see the available ones.`);
 
 /** Logs a call that threw, reports it unless the outcome is an expected one, and tells the agent. */
-function failed(backend: ToolBackend, conn: SqlToolsConnection, tool: string, action: string, e: unknown): ToolResult {
+function failed(backend: ToolBackend, conn: SqlToolsConnection, tool: string, action: string, e: unknown, limits: Limits): ToolResult {
   const reason = e instanceof Error ? e.message : String(e);
   if (e instanceof Cancelled) backend.audit(`CANCELLED by the agent on "${conn.name}": ${tool}. SQL already sent to SQLTools may still finish.`);
   else backend.audit(`FAILED on "${conn.name}": ${reason}`);
   if (!(e instanceof ExpectedError)) backend.report(e, reportContext(tool, conn));
-  return error(`SQLTools could not ${action} on ${conn.name}: ${reason}`);
+  return error(clip(`SQLTools could not ${action} on ${conn.name}: ${reason}`, limits.maxResultChars));
 }
+
+const errorText = (r: SqlToolsResult) => resultMessages(r).join('\n') || 'Query failed.';
+
+/** What a query did, for the audit log. */
+const outcome = (results: SqlToolsResult[]) =>
+  results.map((r) => (r.error ? `error: ${oneLine(errorText(r))}` : `${r.results?.length ?? 0} rows`)).join('; ');
 
 export async function runQuery(
   backend: ToolBackend,
@@ -126,6 +95,8 @@ export async function runQuery(
   if (!conn) return noConnection(args.connection);
   const level: Level = isReadOnlySql(args.sql) ? 'read' : 'write';
   let results: SqlToolsResult[];
+  let sent = false;
+  let gaveUp = false;
   try {
     if (!(await backend.authorize(conn, level, { sql: args.sql }, signal))) {
       backend.audit(`DENIED ${level} on "${conn.name}": ${oneLine(args.sql)}`);
@@ -134,13 +105,30 @@ export async function runQuery(
     backend.audit(`RUN ${level} on "${conn.name}": ${oneLine(args.sql)}`);
     // Connecting may ask the user for a password, so it doesn't count toward the query's time.
     const open = await backend.connect(conn, { signal, timeoutMs: limits.queryTimeoutMs });
-    results = await limited(limits.queryTimeoutMs, signal, (s) => backend.query(open, args.sql, s));
+    results = await limited(limits.queryTimeoutMs, signal, (s) => {
+      const running = backend.query(open, args.sql, s);
+      sent = true;
+      // SQLTools can't cancel a query, so one we stopped waiting for may still finish: log it.
+      running.then(
+        (r) => gaveUp && backend.audit(`FINISHED LATE on "${conn.name}", after the agent's call ended: ${outcome(r)}`),
+        (e: unknown) => gaveUp && backend.audit(`FAILED LATE on "${conn.name}", after the agent's call ended: ${e instanceof Error ? e.message : String(e)}`),
+      );
+      return running;
+    });
   } catch (e) {
-    return failed(backend, conn, 'run_query', 'run the query', e);
+    gaveUp = sent;
+    if (sent && e instanceof TimedOut) {
+      backend.audit(`TIMED OUT on "${conn.name}": ${e.message}. The query may still finish.`);
+      return error(
+        `The outcome on ${conn.name} is unknown: ${e.message}, but the query was sent and may still be running or finish later. SQLTools can't cancel it.` +
+          (level === 'write' ? ' It may change data: check whether it took effect before you run it again.' : ''),
+      );
+    }
+    return failed(backend, conn, 'run_query', 'run the query', e, limits);
   }
   const statements: Statement[] = results.map((r) => {
     const messages = resultMessages(r);
-    if (r.error) return { query: r.query, error: messages.join('\n') || 'Query failed.' };
+    if (r.error) return { query: r.query, error: errorText(r) };
     const rows = r.results ?? [];
     return {
       query: r.query,
@@ -151,9 +139,7 @@ export async function runQuery(
       ...(messages.length ? { messages } : {}),
     };
   });
-  backend.audit(
-    `DONE on "${conn.name}": ${statements.map((s) => (s.error ? `error: ${oneLine(s.error)}` : `${s.rowCount} rows`)).join('; ')}`,
-  );
+  backend.audit(`DONE on "${conn.name}": ${outcome(results)}`);
   const allFailed = statements.length > 0 && statements.every((s) => s.error);
   return { ...text(fit(statements, limits.maxResultChars)), ...(allFailed ? { isError: true } : {}) };
 }
@@ -183,7 +169,7 @@ async function readTool(
     backend.audit(`DONE on "${conn.name}": ${tool.name}${result.isError ? ' (error)' : ''}`);
     return result;
   } catch (e) {
-    return failed(backend, conn, tool.name.split(' ')[0]!, tool.action, e);
+    return failed(backend, conn, tool.name.split(' ')[0]!, tool.action, e, limits);
   }
 }
 
@@ -199,6 +185,27 @@ export function qualifiedName(t: SqlToolsItem): string {
   return prefix ? `${prefix}.${t.label}` : t.label;
 }
 
+/** The names `findTable` accepts for a table. */
+const namesOf = (t: SqlToolsItem): Set<string> =>
+  new Set(
+    [t.label, qualifiedName(t), t.schema && `${t.schema}.${t.label}`, t.database && `${t.database}.${t.label}`, t.database && t.schema && `${t.database}.${t.schema}.${t.label}`].filter(
+      (n): n is string => !!n,
+    ),
+  );
+
+/**
+ * Names each of `tables` so that the name leads `findTable` back to it: its qualified name, with
+ * the database in front when another table answers to that name too.
+ */
+export function distinctNames(tables: SqlToolsItem[]): (t: SqlToolsItem) => string {
+  const uses = new Map<string, number>();
+  for (const t of tables) for (const n of namesOf(t)) uses.set(n, (uses.get(n) ?? 0) + 1);
+  return (t) => {
+    const name = qualifiedName(t);
+    return (uses.get(name) ?? 0) > 1 && t.database && t.schema ? `${t.database}.${t.schema}.${t.label}` : name;
+  };
+}
+
 /** Drivers report nullability as a boolean, 0/1 or 'YES'/'NO'. */
 export function nullable(value: unknown): boolean | null {
   if (typeof value === 'string') return /^(yes|true|1)$/i.test(value.trim()) ? true : /^(no|false|0)$/i.test(value.trim()) ? false : null;
@@ -206,9 +213,9 @@ export function nullable(value: unknown): boolean | null {
   return null;
 }
 
-const describeItem = (t: SqlToolsItem) => ({
+const describeItem = (t: SqlToolsItem, nameOf: (t: SqlToolsItem) => string) => ({
   name: t.label,
-  qualifiedName: qualifiedName(t),
+  qualifiedName: nameOf(t),
   type: TABLE_KIND[t.type] ?? t.type,
   ...(t.schema ? { schema: t.schema } : {}),
   ...(t.database ? { database: t.database } : {}),
@@ -223,12 +230,8 @@ export function findTable(
   name: string,
   conn: SqlToolsConnection,
 ): { table: SqlToolsItem } | { error: string } {
-  const names = (t: SqlToolsItem) =>
-    [t.label, qualifiedName(t), t.schema && `${t.schema}.${t.label}`, t.database && `${t.database}.${t.label}`, t.database && t.schema && `${t.database}.${t.schema}.${t.label}`].filter(
-      (n): n is string => !!n,
-    );
-  let found = tables.filter((t) => names(t).includes(name));
-  if (!found.length) found = tables.filter((t) => names(t).some((n) => n.toLowerCase() === name.toLowerCase()));
+  let found = tables.filter((t) => namesOf(t).has(name));
+  if (!found.length) found = tables.filter((t) => [...namesOf(t)].some((n) => n.toLowerCase() === name.toLowerCase()));
   if (found.length > 1) {
     const inDefault = found.filter((t) => !t.database || t.database === conn.database);
     if (inDefault.length) found = inDefault;
@@ -241,7 +244,7 @@ export function findTable(
   }
   if (!table) return { error: `No table or view named "${name}" on ${conn.name}. Call list_tables to see them.` };
   if (found.length > 1) {
-    return { error: `"${name}" matches several tables on ${conn.name}: ${found.map(qualifiedName).join(', ')}. Pass one of these names.` };
+    return { error: `"${name}" matches several tables on ${conn.name}: ${found.map(distinctNames(tables)).join(', ')}. Pass one of these names.` };
   }
   return { table };
 }
@@ -249,8 +252,9 @@ export function findTable(
 export async function listTables(backend: ToolBackend, args: { connection: string }, limits: Limits = DEFAULT_LIMITS, signal?: AbortSignal): Promise<ToolResult> {
   return readTool(backend, args, { name: 'list_tables', action: 'list the tables and views' }, limits, signal, async (conn, s) => {
     const { tables, truncated } = await backend.listTables(conn, s);
+    const nameOf = distinctNames(tables);
     return text({
-      tables: tables.map(describeItem),
+      tables: tables.map((t) => describeItem(t, nameOf)),
       ...(truncated ? { truncated: 'Not every table is listed: the database has too many. Use run_query on its catalog to see the rest.' } : {}),
     });
   });
@@ -264,11 +268,12 @@ export async function describeTable(
 ): Promise<ToolResult> {
   const action = `describe the columns of "${args.table}"`;
   return readTool(backend, args, { name: `describe_table ${args.table}`, action }, limits, signal, async (conn, s) => {
-    const found = findTable(await backend.listTables(conn, s), args.table, conn);
+    const list = await backend.listTables(conn, s);
+    const found = findTable(list, args.table, conn);
     if ('error' in found) return error(found.error);
     const columns = await backend.columns(conn, found.table, s);
     return text({
-      ...describeItem(found.table),
+      ...describeItem(found.table, distinctNames(list.tables)),
       columns: columns.map((c) => ({
         name: c.label,
         dataType: c.dataType ?? null,
@@ -291,14 +296,16 @@ export async function sampleRows(
   const limit = Math.max(1, Math.min(args.limit ?? 10, limits.maxRows));
   const action = `read the first ${limit} rows of "${args.table}"`;
   return readTool(backend, args, { name: `sample_rows ${args.table} (${limit})`, action }, limits, signal, async (conn, s) => {
-    const found = findTable(await backend.listTables(conn, s), args.table, conn);
+    const list = await backend.listTables(conn, s);
+    const found = findTable(list, args.table, conn);
     if ('error' in found) return error(found.error);
     const [result] = await backend.showRecords(conn, found.table, limit, s);
-    if (!result || result.error) return error(resultMessages(result ?? ({} as SqlToolsResult)).join('\n') || 'SQLTools returned no rows.');
-    const [statement] = fit(
-      [{ query: result.query, columns: result.cols ?? [], rows: (result.results ?? []).slice(0, limit), rowCount: result.total ?? result.results?.length ?? 0 }],
-      limits.maxResultChars,
-    );
-    return text({ ...describeItem(found.table), columns: statement!.columns, rows: statement!.rows, totalRows: statement!.rowCount, ...(statement!.truncated ? { truncated: statement!.truncated } : {}) });
+    if (!result || result.error) return error(clip(result ? errorText(result) : 'SQLTools returned no rows.', limits.maxResultChars));
+    const item = describeItem(found.table, distinctNames(list.tables));
+    // Leaves room for the fields around the rows.
+    const room = limits.maxResultChars - json(item).length - 50;
+    const [sample] = fit([{ query: '', columns: result.cols ?? [], rows: (result.results ?? []).slice(0, limit) }], room);
+    // Not every driver counts the table's rows, and the sample's size says nothing about it.
+    return text({ ...item, columns: sample!.columns, rows: sample!.rows, totalRows: result.total ?? null, ...(sample!.truncated ? { truncated: sample!.truncated } : {}) });
   });
 }

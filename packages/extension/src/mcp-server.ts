@@ -43,7 +43,7 @@ export function createMcpServer(backend: ToolBackend, version: string): McpServe
   const connection = z.string().describe('Connection name or ID, from list_connections.');
   const table = z
     .string()
-    .describe('Table or view name from list_tables: its name, or its qualifiedName when the name is in several schemas.');
+    .describe('Table or view name from list_tables: its name, or its qualifiedName when the name is in several schemas or databases.');
   const askRead = 'Needs read access to the connection, which the user grants in a VS Code dialog; the call waits until the user answers.';
   server.registerTool(
     'list_tables',
@@ -69,7 +69,7 @@ export function createMcpServer(backend: ToolBackend, version: string): McpServe
     'sample_rows',
     {
       title: 'Sample rows',
-      description: `Returns the first rows of a table or view, and its total row count. ${askRead}`,
+      description: `Returns the first rows of a table or view, and its total row count (null if the driver doesn't give one). ${askRead}`,
       inputSchema: {
         connection,
         table,

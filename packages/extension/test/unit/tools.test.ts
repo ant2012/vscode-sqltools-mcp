@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_LIMITS, describeTable, findTable, nullable, json, listConnections, listTables, runQuery, sampleRows, type ToolBackend } from '../../src/tools';
+import { json } from '../../src/fit';
+import { DEFAULT_LIMITS, describeTable, distinctNames, findTable, nullable, listConnections, listTables, runQuery, sampleRows, type ToolBackend } from '../../src/tools';
 import { ExpectedError } from '../../src/limited';
 import { ItemType, SqlToolsBridge, type SqlToolsApi, type SqlToolsConnection, type SqlToolsItem, type SqlToolsResult, type TableList } from '../../src/sqltools';
 
@@ -115,8 +116,39 @@ describe('run_query', () => {
     b.query.mockReturnValueOnce(never);
     const r = await runQuery(b, { connection: 'Local PG', sql: 'select 1' }, { ...DEFAULT_LIMITS, queryTimeoutMs: 20 });
     expect(r.isError).toBe(true);
-    expect(r.content[0].text).toMatch(/no answer from SQLTools/);
+    expect(r.content[0].text).toMatch(/outcome on Local PG is unknown: no answer from SQLTools/);
+    expect(r.content[0].text).not.toMatch(/before you run it again/);
     expect(b.report).not.toHaveBeenCalled();
+  });
+
+  it('keeps the result under the size limit when there are no rows to cut', async () => {
+    const limits = { ...DEFAULT_LIMITS, maxResultChars: 1000 };
+    const run = async (r: SqlToolsResult[] | Error) => (await runQuery(backend(r).b, { connection: 'Local PG', sql: 'select 1' }, limits)).content[0].text;
+    const long = 'x'.repeat(5000);
+    for (const [what, r] of Object.entries({
+      query: [result({ query: long })],
+      error: [result({ error: true, messages: [long] })],
+      messages: [result({ messages: Array.from({ length: 500 }, () => 'note') })],
+      columns: [result({ cols: Array.from({ length: 500 }, (_, i) => `column_${i}`) })],
+      statements: Array.from({ length: 200 }, () => result({ query: long })),
+    })) {
+      const text = await run(r);
+      expect(text.length, what).toBeLessThanOrEqual(1000);
+      expect(text, what).toMatch(/\[cut, 5000 characters in all\]|more\]|left out/);
+      expect(() => JSON.parse(text), what).not.toThrow();
+    }
+    const thrown = await run(new Error(long));
+    expect(thrown.length).toBeLessThanOrEqual(1000);
+    expect(thrown).toMatch(/^SQLTools could not run the query on Local PG: x+… \[cut/);
+  });
+
+  it('cuts a long query before it cuts rows', async () => {
+    const r = await runQuery(
+      backend([result({ query: 'x'.repeat(5000), cols: ['i'], results: [{ i: 1 }, { i: 2 }] })]).b,
+      { connection: 'Local PG', sql: 'select i' },
+      { ...DEFAULT_LIMITS, maxResultChars: 1000 },
+    );
+    expect(parse(r)[0].rows).toEqual([{ i: 1 }, { i: 2 }]);
   });
 
   it('marks the call as failed when every statement failed', async () => {
@@ -164,6 +196,28 @@ describe('findTable', () => {
   });
 });
 
+describe('distinctNames', () => {
+  const inTwo: SqlToolsItem[] = ['a', 'b'].map((database) => ({ label: 'users', type: ItemType.table, schema: 'dbo', database }));
+  const mssql: SqlToolsConnection = { name: 'MS', driver: 'MSSQL', database: 'main' };
+
+  it('adds the database only when another table answers to the same name', () => {
+    expect(TABLES.map(distinctNames(TABLES))).toEqual(['public.customers', 'archive.customers', 'public.orders', 'public.customer_revenue']);
+    expect(inTwo.map(distinctNames(inTwo))).toEqual(['a.dbo.users', 'b.dbo.users']);
+    // "dbo" is a schema of one and the database of the other.
+    const crossed: SqlToolsItem[] = [inTwo[0]!, { label: 'users', type: ItemType.table, schema: 'x', database: 'dbo' }];
+    expect(crossed.map(distinctNames(crossed))).toEqual(['a.dbo.users', 'x.users']);
+  });
+
+  it('gives names that lead back to the table, in the list and in suggestions', async () => {
+    expect(findTable({ tables: inTwo }, 'dbo.users', mssql)).toEqual({ error: expect.stringContaining('a.dbo.users, b.dbo.users') });
+    const { b } = backend();
+    b.listTables.mockResolvedValue({ tables: inTwo });
+    const { tables } = parse(await listTables(b, { connection: 'Local PG' })) as { tables: { qualifiedName: string; database: string }[] };
+    for (const [i, t] of tables.entries()) expect(findTable({ tables: inTwo }, t.qualifiedName, mssql)).toEqual({ table: inTwo[i] });
+    expect(parse(await describeTable(b, { connection: 'Local PG', table: 'b.dbo.users' }))).toMatchObject({ qualifiedName: 'b.dbo.users', database: 'b' });
+  });
+});
+
 describe('schema tools', () => {
   it('list_tables asks for read access and lists tables and views with their schema', async () => {
     const { b, audit } = backend();
@@ -205,6 +259,23 @@ describe('schema tools', () => {
     expect(r).toMatchObject({ qualifiedName: 'public.orders', columns: ['id'], rows: [{ id: 1 }, { id: 2 }], totalRows: 5 });
     await sampleRows(b, { connection: 'Local PG', table: 'orders', limit: 10_000 });
     expect(b.showRecords).toHaveBeenLastCalledWith(pg, TABLES[2], DEFAULT_LIMITS.maxRows, expect.any(AbortSignal));
+  });
+
+  it('sample_rows does not pass off the sample size as the total', async () => {
+    const { b } = backend();
+    b.showRecords.mockResolvedValueOnce([result({ cols: ['id'], results: [{ id: 1 }, { id: 2 }] })]);
+    const r = parse(await sampleRows(b, { connection: 'Local PG', table: 'orders', limit: 2 }));
+    expect(r.rows).toHaveLength(2);
+    expect(r.totalRows).toBeNull();
+    b.showRecords.mockResolvedValueOnce([result({ total: 0 })]);
+    expect(parse(await sampleRows(b, { connection: 'Local PG', table: 'orders' })).totalRows).toBe(0);
+  });
+
+  it('sample_rows keeps the whole result under the size limit', async () => {
+    const { b } = backend();
+    b.showRecords.mockResolvedValueOnce([result({ cols: Array.from({ length: 500 }, (_, i) => `c${i}`), results: [{ pad: 'x'.repeat(5000) }], total: 1 })]);
+    const r = await sampleRows(b, { connection: 'Local PG', table: 'orders' }, { ...DEFAULT_LIMITS, maxResultChars: 1000 });
+    expect(r.content[0].text.length).toBeLessThanOrEqual(1000);
   });
 
   it('a denied schema tool never reaches SQLTools', async () => {
@@ -263,22 +334,24 @@ describe('time limit and cancelling', () => {
   const locked: SqlToolsConnection = { ...pg, askForPassword: true };
 
   /** The real bridge over a fake SQLTools, so these tests see what would reach the database. */
-  function withBridge(askPassword: () => Promise<string | undefined>) {
+  function withBridge(askPassword: () => Promise<string | undefined>, answer: () => Promise<SqlToolsResult[]> = async () => []) {
     const sent: unknown[] = [];
+    const methods: string[] = [];
     const api = {
       client: {
         sendRequest: async (method: string, params: { args: unknown[] }) => {
+          methods.push(method);
           if (method === 'connection/ConnectRequest') return { ...locked };
           if (method !== 'connection/RunCommandRequest') return undefined;
           sent.push(params.args[0]);
-          return [];
+          return answer();
         },
       },
     } as unknown as SqlToolsApi;
     const bridge = new SqlToolsBridge(api, askPassword);
     const { b, audit } = backend();
     const real: ToolBackend = { ...b, findConnection: async () => locked, connect: (c, o) => bridge.connect(c, o), query: (c, sql, s) => bridge.query(c, sql, s) };
-    return { real, audit, sent, report: b.report };
+    return { real, audit, sent, methods, report: b.report };
   }
   const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -287,6 +360,21 @@ describe('time limit and cancelling', () => {
     const r = await runQuery(t.real, { connection: 'Local PG', sql: 'DELETE FROM t' }, { ...DEFAULT_LIMITS, queryTimeoutMs: 20 });
     expect(r.isError).toBeUndefined();
     expect(t.sent).toEqual(['DELETE FROM t']);
+  });
+
+  it.each([
+    ['finishes', async () => [result({ results: [{ n: 1 }] })], /FINISHED LATE .*: 1 rows/],
+    ['fails', async () => Promise.reject(new Error('gone')), /FAILED LATE .*: gone/],
+  ])('says a write may still finish after the timeout, then logs and releases it when it %s', async (_how, end, logged) => {
+    const t = withBridge(async () => 'secret', async () => (await later(60), end()));
+    const r = await runQuery(t.real, { connection: 'Local PG', sql: 'DELETE FROM t' }, { ...DEFAULT_LIMITS, queryTimeoutMs: 20 });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toMatch(/may still be running.*check whether it took effect before you run it again/);
+    expect(t.audit.at(-1)).toMatch(/TIMED OUT/);
+    expect(t.methods).not.toContain('connection/ReleaseResultsRequest');
+    await vi.waitFor(() => expect(t.audit.at(-1)).toMatch(logged));
+    expect(t.methods.at(-1)).toBe('connection/ReleaseResultsRequest');
+    expect(t.report).not.toHaveBeenCalled();
   });
 
   it('runs nothing when the agent cancels while the password box is open', async () => {
