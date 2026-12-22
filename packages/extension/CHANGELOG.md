@@ -10,6 +10,10 @@
 - *Always Allow All* no longer covers a connection added while the dialog was open, or brings back a grant revoked at that moment.
 - `describe_table` and `sample_rows` no longer say a table doesn't exist when the database has too many tables to list.
 - Closing the password box no longer sends an error report.
+- When a query times out, the agent is told that it may still finish, and to check a write before repeating it. The activity log records how it ended.
+- Tables with the same schema and name in different databases get names that tell them apart.
+- `sample_rows` returns `null` for the total row count when the driver doesn't give one, instead of the size of the sample.
+- The result size limit also covers long queries, messages, column lists and errors.
 
 ## 0.4.0
 

@@ -43,7 +43,7 @@ Start the agent in a folder that is open in VS Code. The `sqltools-mcp` script f
 | `list_connections` | Lists the SQLTools connections in this project, and the access agents have to each one | none |
 | `list_tables` | Lists the tables and views of a connection | read |
 | `describe_table` | Lists a table's columns: type, nullability, default, primary and foreign keys | read |
-| `sample_rows` | Returns the first rows of a table (10 by default, at most 500) and its row count | read |
+| `sample_rows` | Returns the first rows of a table (10 by default, at most 500) and its row count, if the driver gives it | read |
 | `run_query` | Runs SQL and returns the rows of each statement (at most 500 each) | read, or write for anything that may change data |
 
 The tools work with any SQLTools driver. The schema tools read what the SQLTools explorer shows for the connection.
@@ -81,7 +81,7 @@ Things to know:
 ## Limits
 
 - At most 500 rows per statement and about 1 MB of results per call. Longer results are cut, with a note.
-- A query that SQLTools hasn't answered in 60 seconds returns an error. SQLTools can't cancel it, so it may still finish.
+- A query that SQLTools hasn't answered in 60 seconds returns an error. SQLTools can't cancel it, so it may still finish; the error tells the agent to check before repeating a write.
 
 ## Error reports
 
